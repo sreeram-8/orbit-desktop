@@ -1,220 +1,484 @@
 use super::*;
-use std::{fs, path::{Path, PathBuf}, sync::mpsc, thread, time::SystemTime};
+use std::{collections::BTreeSet, fs, path::{Path,PathBuf}};
+mod data;
+mod view;
+use data::*;
+use view::*;
 
-struct Entry {
-    path: PathBuf,
-    name: String,
-    folder: bool,
-    size: u64,
-    modified: Option<SystemTime>,
+struct Place {name:String,icon:&'static str,path:PathBuf}
+
+#[derive(Default)]
+struct Tab {
+    path:PathBuf, back:Vec<PathBuf>, forward:Vec<PathBuf>,
+    entries:Vec<Entry>, scan:Option<Job<Vec<Entry>>>, error:String,
+    selected:BTreeSet<usize>, anchor:Option<usize>,
+    query:String, sort:usize, reverse:bool, edit:Option<String>, generation:u64,
 }
-
-fn scan(path: &Path) -> std::io::Result<Vec<Entry>> {
-    let mut rows = Vec::new();
-    for item in fs::read_dir(path)? {
-        let item = item?;
-        let meta = item.metadata().ok();
-        rows.push(Entry {
-            path: item.path(), name: item.file_name().to_string_lossy().into_owned(),
-            folder: item.path().is_dir(), size: meta.as_ref().map_or(0, |m| m.len()),
-            modified: meta.and_then(|m| m.modified().ok()),
-        });
-    }
-    Ok(rows)
-}
-
-struct Prompt {
-    action: &'static str,
-    target: PathBuf,
-    name: String,
-}
-
-impl Prompt {
-    fn apply(&self) -> Result<(), String> {
-        if self.action == "Recycle" {
-            return trash::delete(&self.target).map_err(|e| e.to_string());
-        }
-        let name = self.name.trim();
-        if name.is_empty() || name.ends_with('.') || name.contains(&['/', '\\', ':'][..]) {
-            return Err("Enter a single valid name.".into());
-        }
-        let dest = if self.action == "Rename" { self.target.with_file_name(name) }
-                   else { self.target.join(name) };
-        if dest.try_exists().map_err(|e| e.to_string())? { return Err("Name already exists.".into()); }
-        if self.action == "Rename" { fs::rename(&self.target, dest) }
-        else { fs::create_dir(dest) }.map_err(|e| e.to_string())
-    }
-}
-
-pub struct Files {
-    dir: PathBuf,
-    address: String,
-    history: Vec<PathBuf>,
-    rows: Vec<Entry>,
-    pending: Option<mpsc::Receiver<std::io::Result<Vec<Entry>>>>,
-    selected: Option<usize>,
-    query: String,
-    sort: usize,
-    prompt: Option<Prompt>,
-    error: String,
-    home: PathBuf,
-}
-
-impl Files {
-    pub fn new() -> Self {
-        let home = env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\"));
-        let mut app = Self {
-            dir: home.clone(), home, address: String::new(), history: vec![], rows: vec![],
-            pending: None, selected: None, query: String::new(), sort: 0, prompt: None, error: String::new(),
-        };
-        app.load();
-        app
-    }
-
-    fn load(&mut self) {
-        self.address = self.dir.display().to_string();
-        self.selected = None;
-        self.error.clear();
-        self.rows.clear();
-        let path = self.dir.clone();
-        let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
-        thread::spawn(move || { let _ = tx.send(scan(&path)); });
-    }
-
-    fn go(&mut self, path: PathBuf) {
-        if path != self.dir {
-            self.history.push(std::mem::replace(&mut self.dir, path));
+impl Tab {
+    fn home(&self)->bool{self.path.as_os_str().is_empty()}
+    fn go(&mut self,path:PathBuf){
+        if path!=self.path{
+            self.back.push(std::mem::replace(&mut self.path,path));
+            self.forward.clear();
             self.query.clear();
         }
         self.load();
     }
-
-    fn order(&mut self) {
-        self.selected = None;
-        self.rows.sort_by_cached_key(|e| (
-            !e.folder, std::cmp::Reverse(if self.sort == 1 { e.size } else { 0 }),
-            std::cmp::Reverse(if self.sort == 2 { e.modified } else { None }),
-            e.name.to_lowercase(),
-        ));
+    fn load(&mut self){
+        self.generation+=1;
+        self.selected.clear();self.anchor=None;self.entries.clear();self.edit=None;
+        self.error.clear();
+        let dir=self.path.clone();
+        self.scan=if self.home(){None}else{Some(worker(move||scan(dir)))};
     }
-
-    fn content(&mut self, ui: &mut Ui) {
-        header(ui, "Files", "Tasks", &mut self.error);
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!self.history.is_empty(), Button::new("Back")).clicked() {
-                if let Some(p) = self.history.pop() { self.dir = p; self.query.clear(); self.load(); }
+    fn order(&mut self){
+        let (sort,reverse)=(self.sort,self.reverse);
+        self.entries.sort_by_cached_key(|e|(!e.folder,e.name.to_lowercase()));
+        if sort!=0{self.entries.sort_by(|a,b| b.folder.cmp(&a.folder).then_with(||match sort{
+            1=>b.date.cmp(&a.date),2=>a.kind.cmp(&b.kind),_=>b.size.cmp(&a.size)
+        }));}
+        if reverse{self.entries.reverse();self.entries.sort_by_key(|e|!e.folder);}
+        self.selected.clear();self.anchor=None;
+    }
+    fn paths(&self)->Vec<PathBuf>{
+        self.selected.iter().map(|&i|self.entries[i].path.clone()).collect()
+    }
+    fn visible(&self)->Vec<usize>{
+        let q=self.query.to_lowercase();
+        self.entries.iter().enumerate().filter_map(|(i,e)|(q.is_empty()||e.name.to_lowercase().contains(&q)).then_some(i)).collect()
+    }
+    fn navigate(&mut self,ui:&mut Ui){
+        ui.horizontal(|ui|{
+            ui.spacing_mut().item_spacing.x=1.;
+            if tool(ui,"\u{e72b}","Back  Alt+Left",false,!self.back.is_empty()) || ui.input(|i|i.modifiers.alt&&i.key_pressed(Key::ArrowLeft)){
+                if let Some(p)=self.back.pop(){self.forward.push(std::mem::replace(&mut self.path,p));self.query.clear();self.load();}
             }
-            if ui.button("Up").clicked() {
-                if let Some(p) = self.dir.parent() { self.go(p.to_owned()); }
+            if tool(ui,"\u{e72a}","Forward  Alt+Right",false,!self.forward.is_empty()) || ui.input(|i|i.modifiers.alt&&i.key_pressed(Key::ArrowRight)){
+                if let Some(p)=self.forward.pop(){self.back.push(std::mem::replace(&mut self.path,p));self.query.clear();self.load();}
             }
-            let input = ui.add(TextEdit::singleline(&mut self.address).desired_width(ui.available_width()-150.));
-            if ui.button("Go").clicked() || (input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
-                self.go(self.dir.join(self.address.trim().trim_matches('"')));
+            if tool(ui,"\u{e74a}","Up  Alt+Up",false,!self.home()) || ui.input(|i|i.modifiers.alt&&i.key_pressed(Key::ArrowUp)){
+                self.go(self.path.parent().unwrap_or(Path::new("")).to_owned());
             }
-            if ui.button("Refresh").clicked() { self.load(); }
-        });
-        ui.horizontal(|ui| {
-            if ui.add(TextEdit::singleline(&mut self.query).hint_text("Filter this folder").desired_width(165.)).changed() {
-                self.selected = None;
-            }
-            let old = self.sort;
-            ComboBox::from_id_salt("sort").show_index(ui, &mut self.sort, 3, |i| ["Name","Largest","Newest"][i]);
-            if old != self.sort { self.order(); }
-            if ui.button("+ Folder").clicked() {
-                self.prompt = Some(Prompt { action: "New folder", target: self.dir.clone(), name: String::new() });
-            }
-            if let Some(i) = self.selected {
-                for action in ["Rename", "Recycle"] {
-                    if ui.button(action).clicked() {
-                        self.prompt = Some(Prompt { action, target: self.rows[i].path.clone(), name: self.rows[i].name.clone() });
-                    }
+            if tool(ui,"\u{e72c}","Refresh  F5",false,true)||ui.input(|i|i.key_pressed(Key::F5)){self.load();}
+            ui.add_space(6.);
+            let w=ui.available_width()-229.;
+            let focus=ui.input(|i|i.modifiers.ctrl&&i.key_pressed(Key::L));
+            if focus {self.edit=Some(self.path.display().to_string());}
+            if let Some(address)=&mut self.edit{
+                let resp=ui.add_sized([w,29.],TextEdit::singleline(address).id(ui.id().with("address-edit")));
+                if focus {resp.request_focus();}
+                if resp.lost_focus()&&ui.input(|i|i.key_pressed(Key::Enter)){
+                    let path=PathBuf::from(address.trim().trim_matches('"'));
+                    if path.is_absolute() || path.as_os_str().is_empty(){self.go(path);}
+                    else {self.error="Enter an absolute folder path".into();self.edit=None;}
+                }else if ui.input(|i|i.key_pressed(Key::Escape))||resp.lost_focus(){self.edit=None;}
+            }else{
+                let (r,res)=ui.allocate_exact_size(vec2(w,31.),Sense::hover());
+                ui.painter().rect_filled(r,8,TILE);
+                let mut x=r.left()+8.;
+                let mut target=None;
+                let mut pieces=Vec::new();
+                let mut remaining=w-58.;
+                for part in self.path.ancestors(){
+                    if part.as_os_str().is_empty() {break;}
+                    let name=title(part);
+                    let len=ui.painter().layout_no_wrap(name.clone(),FontId::proportional(14.),INK).size().x+25.;
+                    if len>remaining && !pieces.is_empty(){break;}
+                    pieces.push((part.to_owned(),name,len.min(remaining)));remaining-=len;
+                }
+                glyph(ui,pos2(x+10.,r.center().y),"\u{e80f}",15.,ACCENT);
+                if ui.interact(Rect::from_min_size(pos2(x,r.top()),vec2(23.,30.)),res.id.with("home"),Sense::click()).clicked(){target=Some(PathBuf::new());}
+                x+=23.;
+                if self.home(){text(ui,pos2(x+6.,r.center().y),"Home",14.,INK,60.);x+=52.;}
+                for (path,name,len) in pieces.into_iter().rev(){
+                    let cr=Rect::from_min_size(pos2(x,r.top()),vec2(len,30.));
+                    let click=ui.interact(cr,res.id.with(&path),Sense::click());
+                    glyph(ui,cr.left_center()+vec2(5.,0.),"\u{e76c}",10.,MUTED);
+                    text(ui,cr.left_center()+vec2(16.,0.),&name,14.,if click.hovered(){ACCENT}else{INK},len-19.);
+                    if click.clicked(){target=Some(path);}
+                    x+=len;
+                }
+                if let Some(p)=target{self.go(p);}
+                if ui.interact(Rect::from_min_max(pos2(x,r.top()),r.max),res.id.with("address"),Sense::click()).on_hover_text("Edit path   Ctrl+L").clicked(){
+                    self.edit=Some(self.path.display().to_string());
+                    ui.ctx().memory_mut(|m|m.request_focus(ui.id().with("address-edit")));
                 }
             }
+            ui.add_space(8.);
+            ui.add_enabled_ui(!self.home(),|ui|{
+                let resp=ui.add_sized([211.,29.],TextEdit::singleline(&mut self.query).hint_text("Filter this folder     Ctrl+F"));
+                if ui.input(|i|i.modifiers.ctrl&&i.key_pressed(Key::F)){resp.request_focus();}
+                if resp.changed(){self.selected.clear();self.anchor=None;}
+            });
         });
-        ui.separator();
-        let q = self.query.to_lowercase();
-        let filtered: Vec<_> = self.rows.iter().enumerate().filter(|(_, e)| q.is_empty() || e.name.to_lowercase().contains(&q)).collect();
-        if self.pending.is_some() { ui.spinner(); return; }
-        ui.weak(format!("{} items    /    Double-click to open", filtered.len()));
-        let mut open = None;
-        ScrollArea::vertical().id_salt(&self.dir).show_rows(ui, 32., filtered.len(), |ui, range| {
-            for row in range {
-                let (i, e) = filtered[row];
-                ui.horizontal(|ui| {
-                    ui.colored_label(if e.folder { MINT } else { BLUE }, if e.folder { "DIR " } else { "FILE" });
-                    let label = Button::new(e.name.as_str()).fill(if self.selected == Some(i) {
-                        ui.visuals().selection.bg_fill
-                    } else { PANEL }).truncate();
-                    let resp = ui.add_sized([ui.available_width()-260.,32.], label).on_hover_text(&e.name);
-                    if resp.clicked() { self.selected = Some(i); }
-                    if resp.double_clicked() { open = Some((e.path.clone(), e.folder)); }
-                    ui.allocate_ui(vec2(90., 22.), |ui| { if !e.folder { ui.weak(bytes(e.size)); } });
-                    if let Some(t) = e.modified {
-                        ui.weak(chrono::DateTime::<chrono::Local>::from(t).format("%d %b %Y  %H:%M").to_string());
-                    }
+    }
+}
+
+#[derive(Clone,Copy)]
+enum Action { New,Copy,Cut,Paste,Other,Rename,Recycle,Open,Tab,Path,All }
+
+fn list(ui:&mut Ui,t:&mut Tab)->Option<Action>{
+    let mut action=None;
+    let width=ui.available_width()-15.;
+    let date=if width>500.{151.}else{0.};
+    let kind=if width>620.{85.}else{0.};
+    let name=width-89.-date-kind;
+    let cols=[name,date,kind,89.];
+    let (r,_)=ui.allocate_exact_size(vec2(width,28.),Sense::hover());
+    let mut x=r.left();
+    for (i,heading) in ["Name","Date modified","Type","Size"].iter().enumerate(){
+        let w=cols[i]; if w==0.{continue;}
+        let cell=Rect::from_min_size(pos2(x,r.top()),vec2(w,r.height()));
+        let res=ui.interact(cell,ui.id().with(("sort",i)),Sense::click());
+        if res.hovered(){ui.painter().rect_filled(cell,4,TILE);}
+        text(ui,cell.left_center()+vec2(8.,0.),heading,12.,MUTED,w-12.);
+        if t.sort==i {glyph(ui,cell.right_center()-vec2(13.,0.),if t.reverse^(i==1||i==3){"\u{e70d}"}else{"\u{e70e}"},10.,ACCENT);}
+        if res.clicked(){t.reverse=t.sort==i&&!t.reverse;t.sort=i;t.order();}
+        x+=w;
+    }
+    ui.separator();
+    if !t.error.is_empty(){ui.colored_label(RED,&t.error);}
+    if t.scan.is_some(){ui.spinner();return None;}
+    let visible=t.visible();
+    if visible.is_empty()&&t.error.is_empty(){ui.add_space(40.);ui.vertical_centered(|ui|{ui.weak(if t.query.is_empty(){"This folder is empty"}else{"No matching items"});});}
+    let count=visible.len();
+    let total:u64=t.selected.iter().map(|i|t.entries[*i].size).sum();
+    let h=(ui.available_height()-33.).max(40.);
+    ScrollArea::vertical().id_salt((&t.path,t.generation)).max_height(h).auto_shrink([false,false]).show_rows(ui,29.,count,|ui,range|{
+        for row in range{
+            let idx=visible[row];
+            let e=&t.entries[idx];
+            let (r,res)=ui.allocate_exact_size(vec2(width,29.),Sense::click());
+            if res.clicked() || (res.secondary_clicked()&&!t.selected.contains(&idx)){
+                let mods=ui.input(|i|i.modifiers);
+                if !mods.ctrl {t.selected.clear();}
+                if mods.shift{
+                    let a=t.anchor.unwrap_or(idx);
+                    t.selected.extend(visible.iter().copied().filter(|&n|n>=idx.min(a)&&n<=idx.max(a)));
+                }else{
+                    if !t.selected.insert(idx){t.selected.remove(&idx);}
+                    t.anchor=Some(idx);
+                }
+            }
+            if res.double_clicked(){t.selected.clear();t.selected.insert(idx);action=Some(Action::Open);}
+            if res.middle_clicked()&&e.folder{t.selected.clear();t.selected.insert(idx);action=Some(Action::Tab);}
+            let sel=t.selected.contains(&idx);
+            if sel||res.hovered(){ui.painter().rect_filled(r,6,if sel{SELECT}else{TILE});}
+            let origin=r.left_center();
+            icon(ui,origin+vec2(17.,0.),&e.kind);
+            text(ui,origin+vec2(34.,0.),&e.name,14.,INK,name-41.);
+            text(ui,origin+vec2(name+8.,0.),&e.modified(),13.,MUTED,date-10.);
+            text(ui,origin+vec2(name+date+8.,0.),&e.kind,13.,MUTED,kind-10.);
+            if !e.folder{text(ui,r.right_center()-vec2(81.,0.),&bytes(e.size),13.,MUTED,82.);}
+            res.on_hover_text(&e.name).context_menu(|ui|{
+                for (label,cmd) in [("Open",Action::Open),("Open folder in new tab",Action::Tab),("Copy",Action::Copy),("Cut",Action::Cut),("Copy path",Action::Path),("Rename",Action::Rename),("Recycle",Action::Recycle)]{
+                    if matches!(cmd,Action::Tab)&&!e.folder{continue;}
+                    if ui.button(label).clicked(){action=Some(cmd);ui.close_menu();}
+                }
+            });
+        }
+    });
+    ui.separator();
+    ui.weak(if t.selected.is_empty(){format!("{count} items")}else{format!("{count} items    ·    {} selected    ·    {}",t.selected.len(),bytes(total))});
+    action
+}
+
+pub struct Files {
+    tabs:Vec<Tab>,active:usize,other:Option<usize>,places:Vec<Place>,drives:Vec<Drive>,
+    disks:Option<Job<Vec<Drive>>>,clip:Vec<PathBuf>,cut:bool,work:Option<Job<()>>,
+    prompt:Option<Prompt>,message:String,preview:bool,preview_path:Option<PathBuf>,
+    loading:Option<Job<Preview>>,texture:Option<TextureHandle>,description:String,
+}
+
+impl Files {
+    pub fn new(ctx:&Context)->Self{
+        setup(ctx);
+        let home=PathBuf::from(env::var_os("USERPROFILE").unwrap_or_else(||"C:\\".into()));
+        let mut places=vec![Place{name:"Personal".into(),path:home.clone(),icon:"\u{e77b}"}];
+        for (name,icon) in [("Desktop","\u{e7f4}"),("Downloads","\u{e896}"),("Documents","\u{e8a5}"),("Pictures","\u{eb9f}"),("Music","\u{e8d6}"),("Videos","\u{e714}")]{
+            places.push(Place{name:name.into(),path:win::place(name).unwrap_or_else(||home.join(name)),icon});
+        }
+        if let Some(path)=env::var_os("OneDrive"){places.push(Place{name:"OneDrive".into(),path:path.into(),icon:"\u{e753}"});}
+        let mut first=Tab::default();
+        if let Some(path)=env::args_os().nth(2).map(PathBuf::from).filter(|p|p.is_absolute()){first.go(path);}
+        Self{tabs:vec![first],active:0,other:None,places,drives:vec![],disks:Some(worker(drives)),
+            clip:vec![],cut:false,work:None,prompt:None,message:String::new(),preview:true,
+            preview_path:None,loading:None,texture:None,description:String::new()}
+    }
+    fn add(&mut self,path:PathBuf){
+        let mut tab=Tab::default();tab.go(path);
+        self.active=self.tabs.len();self.tabs.push(tab);
+    }
+    fn close(&mut self,index:usize){
+        self.other=None;
+        self.tabs.remove(index);
+        if self.tabs.is_empty(){self.tabs.push(Tab::default());}
+        if index<self.active||self.active>=self.tabs.len(){self.active=self.active.saturating_sub(1);}
+    }
+    fn split(&mut self){
+        if self.other.take().is_none(){
+            let mut tab=Tab::default();tab.go(self.tabs[self.active].path.clone());
+            self.other=Some(self.tabs.len());self.tabs.push(tab);
+        }
+    }
+    fn select(&mut self,index:usize){
+        if self.other==Some(index){self.other=Some(self.active);}
+        self.active=index;
+    }
+    fn handle(&mut self,ctx:&Context,cmd:Action){
+        let tab=&mut self.tabs[self.active];
+        let paths=tab.paths();
+        let first=paths.first().cloned();
+        match cmd {
+            Action::All=>tab.selected=tab.visible().into_iter().collect(),
+            Action::Copy|Action::Cut if first.is_some()=>{
+                self.cut=matches!(cmd,Action::Cut);
+                self.clip=paths;
+            }
+            Action::Other|Action::Paste if self.work.is_none()=>{
+                let (items,target,cut)=if matches!(cmd,Action::Other){
+                    let Some(i)=self.other else{return;};
+                    (paths,self.tabs[i].path.clone(),false)
+                }else{(self.clip.clone(),tab.path.clone(),self.cut)};
+                if items.is_empty()||target.as_os_str().is_empty(){return;}
+                self.message.clear();
+                if cut{self.clip.clear();}
+                self.work=Some(worker(move||transfer(items,target,cut)));
+            }
+            Action::Open=>if let Some(path)=first{
+                if path.is_dir(){tab.go(path);}else if let Err(e)=win::open(path.as_os_str()){self.message=e;}
+            }
+            Action::Tab=>if let Some(p)=first.filter(|p|p.is_dir()){self.add(p);}
+            Action::Path=>ctx.copy_text(paths.iter().map(|p|p.display().to_string()).collect::<Vec<_>>().join("\r\n")),
+            Action::New if !tab.home()=>self.prompt=Some(Prompt{action:"New folder",paths:vec![tab.path.clone()],name:String::new()}),
+            Action::Rename if paths.len()==1=>self.prompt=Some(Prompt{action:"Rename",name:title(&paths[0]),paths}),
+            Action::Recycle if !paths.is_empty()=>self.prompt=Some(Prompt{action:"Recycle",paths,name:String::new()}),
+            _=>{}
+        }
+    }
+    fn toolbar(&mut self,ui:&mut Ui){
+        let tab=&self.tabs[self.active];
+        let n=tab.selected.len();
+        let ready=!tab.home() && self.work.is_none() && tab.scan.is_none();
+        let mut cmd=None;
+        ui.horizontal(|ui|{
+            ui.spacing_mut().item_spacing.x=2.;
+            for (icon,hint,action,enabled) in [
+                ("\u{e8f4}","New folder  Ctrl+Shift+N",Action::New,ready),
+                ("\u{e8c6}","Cut in Orbit  Ctrl+X",Action::Cut,n>0),
+                ("\u{e8c8}","Copy in Orbit  Ctrl+C",Action::Copy,n>0),
+                ("\u{e77f}","Paste in Orbit  Ctrl+V",Action::Paste,ready&&!self.clip.is_empty()),
+                ("\u{e8ac}","Rename  F2",Action::Rename,n==1&&ready),
+                ("\u{e74d}","Move to Recycle Bin  Del",Action::Recycle,n>0&&ready),
+                ("\u{e71b}","Copy full path",Action::Path,n>0)]{
+                if tool(ui,icon,hint,false,enabled){cmd=Some(action);}
+            }
+            if let Some(j)=self.other{
+                if ui.add_enabled(n>0&&ready&&!self.tabs[j].home(),Button::new("Copy across")).on_hover_text("Copy selection to the other pane").clicked(){cmd=Some(Action::Other);}
+            }
+            if self.work.is_some(){ui.spinner();}
+            else if !self.clip.is_empty(){ui.weak(format!("{} to {}",self.clip.len(),if self.cut{"move"}else{"copy"}));}
+            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                if tool(ui,"\u{e8a1}","Preview  Space",self.preview&&self.other.is_none(),self.other.is_none()){self.preview=!self.preview;}
+                if tool(ui,"\u{e89f}","Split view  F6",self.other.is_some(),true){self.split();}
+            });
+        });
+        if let Some(cmd)=cmd{self.handle(ui.ctx(),cmd);}
+    }
+    fn keys(&mut self,ctx:&Context){
+        if self.prompt.is_some()||ctx.wants_keyboard_input(){return;}
+        let key=|k|ctx.input(|i|i.key_pressed(k));
+        let ctrl=ctx.input(|i|i.modifiers.ctrl);
+        if ctrl&&key(Key::T){self.add(PathBuf::new());}
+        if ctrl&&key(Key::W){self.close(self.active);}
+        if key(Key::F6){self.split();}
+        if key(Key::Space)&&self.other.is_none(){self.preview=!self.preview;}
+        if key(Key::Escape){self.clip.clear();self.tabs[self.active].selected.clear();}
+        let events=ctx.input(|i|i.events.clone());
+        for event in events{
+            match event{
+                Event::Copy=>self.handle(ctx,Action::Copy),
+                Event::Cut=>self.handle(ctx,Action::Cut),
+                Event::Paste(_)=>self.handle(ctx,Action::Paste),
+                _=>{}
+            }
+        }
+        for (k,c,action) in [(Key::A,true,Action::All),(Key::C,true,Action::Copy),(Key::X,true,Action::Cut),(Key::V,true,Action::Paste),
+            (Key::F2,false,Action::Rename),(Key::Delete,false,Action::Recycle),(Key::Enter,false,Action::Open)]{
+            if ctrl==c&&key(k){self.handle(ctx,action);}
+        }
+        if ctrl&&key(Key::N)&&ctx.input(|i|i.modifiers.shift){self.handle(ctx,Action::New);}
+    }
+    fn inspect(&mut self,ui:&mut Ui){
+        let tab=&self.tabs[self.active];
+        let item=if tab.selected.len()==1{tab.selected.first().map(|i|&tab.entries[*i])}else{None};
+        let path=item.map(|e|e.path.clone());
+        if path!=self.preview_path{
+            self.preview_path=path;self.texture=None;self.description.clear();
+            self.loading=item.map(|e|{
+                let (path,kind,size)=(e.path.clone(),e.kind.clone(),e.size);
+                worker(move||preview(path,kind,size))
+            });
+        }
+        if let Some(result)=poll(&mut self.loading){
+            match result{
+                Ok(Preview::Image(pic))=>self.texture=Some(ui.ctx().load_texture("preview",pic,TextureOptions::LINEAR)),
+                Ok(Preview::Text(s))|Ok(Preview::Info(s))|Err(s)=>self.description=s,
+            }
+        }
+        egui::Frame::new().inner_margin(14).show(ui,|ui|{
+            if let Some(e)=item{
+                ui.label(RichText::new(&e.name).strong().size(16.));
+                ui.weak(if e.folder{"Folder".into()}else{format!("{}    ·    {}",e.kind,bytes(e.size))});
+                ui.weak(e.modified());ui.add_space(10.);ui.separator();ui.add_space(8.);
+                if self.loading.is_some(){ui.spinner();ui.ctx().request_repaint_after(Duration::from_millis(60));}
+                ScrollArea::vertical().id_salt(&e.path).show(ui,|ui|{
+                    if let Some(t)=&self.texture{ui.add(egui::Image::new(t).max_width(ui.available_width()).corner_radius(8));}
+                    else{ui.add(Label::new(RichText::new(&self.description).monospace().size(12.)).wrap());}
+                });
+            }else{
+                ui.add_space(ui.available_height()*0.36);
+                ui.vertical_centered(|ui|{
+                    ui.label(RichText::new("\u{e8a1}").size(30.).color(MUTED));
+                    ui.weak(if tab.selected.is_empty(){"Select an item to preview".into()}else{format!("{} items selected",tab.selected.len())});
                 });
             }
         });
-        if let Some((p, folder)) = open {
-            if folder { self.go(p); }
-            else if let Err(e) = win::open(p.as_os_str()) { self.error = e; }
-        }
+    }
+    fn pane(&mut self,ui:&mut Ui,index:usize){
+        let mut focus=false;
+        let mut cmd=None;
+        ui.push_id(index,|ui|{
+            let tab=&mut self.tabs[index];
+            if self.other.is_some(){
+                let (r,res)=ui.allocate_exact_size(vec2(ui.available_width(),30.),Sense::click());
+                ui.painter().rect_filled(r,6,if self.active==index{SELECT}else{TILE});
+                let path=if tab.home(){"Home".into()}else{tab.path.display().to_string()};
+                text(ui,r.left_center()+vec2(10.,0.),&path,13.,INK,r.width()-16.);
+                if res.clicked(){focus=true;}
+            }
+            let inside=ui.input(|i|i.pointer.interact_pos().is_some_and(|p|ui.max_rect().contains(p))&&i.pointer.any_pressed());
+            if inside{focus=true;}
+            if tab.home(){
+                if let Some(p)=home(ui,&self.places,&self.drives){tab.go(p);focus=true;}
+            }else{cmd=list(ui,tab);}
+        });
+        if focus||cmd.is_some(){self.select(index);}
+        if let Some(c)=cmd{self.handle(ui.ctx(),c);}
     }
 }
 
 impl eframe::App for Files {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok(result) => {
-                    self.pending = None;
-                    match result {
-                        Ok(rows) => { self.rows = rows; self.order(); }
-                        Err(e) => self.error = e.to_string(),
-                    }
-                }
-                Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.error = "Folder scan stopped.".into(); }
-                Err(_) => ctx.request_repaint_after(Duration::from_millis(50)),
+    fn update(&mut self,ctx:&Context,_:&mut eframe::Frame){
+        if let Some(Ok(d))=poll(&mut self.disks){self.drives=d;}
+        if let Some(result)=poll(&mut self.work){
+            self.message=result.err().unwrap_or_default();
+            for tab in &mut self.tabs{tab.load();}
+            self.preview_path=None;
+            self.disks=Some(worker(drives));
+        }
+        for t in &mut self.tabs{
+            if let Some(r)=poll(&mut t.scan){
+                match r{Ok(list)=>{t.entries=list;t.order();}Err(e)=>t.error=e}
             }
         }
-        SidePanel::left("places").exact_width(154.).resizable(false).show(ctx, |ui| {
-            ui.add_space(14.);
-            ui.colored_label(MUTED, "PLACES");
-            for name in ["Home","Desktop","Downloads","Documents","Pictures","Music","Videos"] {
-                let path = if name == "Home" { self.home.clone() } else { win::place(name).unwrap_or_else(|| self.home.join(name)) };
-                if ui.selectable_label(self.dir == path, name).clicked() { self.go(path); }
-            }
+        if self.disks.is_some()||self.work.is_some()||self.tabs.iter().any(|t|t.scan.is_some()){
+            ctx.request_repaint_after(Duration::from_millis(65));
+        }
+        self.keys(ctx);
+        TopBottomPanel::top("navigation").frame(egui::Frame::new().fill(SIDEBAR).inner_margin(7)).show(ctx,|ui|{
+            ui.horizontal(|ui|{
+                if tool(ui,"\u{e710}","New tab  Ctrl+T",false,true){self.add(PathBuf::new());}
+                let mut select=None;
+                let mut close=None;
+                ScrollArea::horizontal().id_salt("tabs").show(ui,|ui|{
+                    ui.horizontal(|ui|{
+                        for (index,t) in self.tabs.iter().enumerate(){
+                            let (r,_)=ui.allocate_exact_size(vec2(176.,33.),Sense::hover());
+                            let res=ui.interact(Rect::from_min_max(r.min,r.max-vec2(28.,0.)),ui.id().with(("tab",index)),Sense::click());
+                            if self.active==index||res.hovered()||self.other==Some(index){
+                                ui.painter().rect_filled(r,7,if self.active==index{EDGE}else{TILE});
+                            }
+                            if self.active==index{ui.painter().hline(r.left()+7. ..=r.right()-7.,r.top()+1.,Stroke::new(2.,ACCENT));}
+                            glyph(ui,r.left_center()+vec2(17.,0.),if t.home(){"\u{e80f}"}else{"\u{e8b7}"},14.,ACCENT);
+                            text(ui,r.left_center()+vec2(34.,0.),&title(&t.path),14.,INK,111.);
+                            let x=r.right_center()-vec2(15.,0.);
+                            let quit=ui.interact(Rect::from_center_size(x,Vec2::splat(24.)),ui.id().with(("close",index)),Sense::click());
+                            glyph(ui,x,"\u{e711}",10.,if quit.hovered(){Color32::WHITE}else{MUTED});
+                            if res.clicked(){select=Some(index);}
+                            if quit.clicked()||res.middle_clicked(){close=Some(index);}
+                        }
+                    });
+                });
+                if let Some(i)=select{self.select(i);}
+                if let Some(i)=close{self.close(i);}
+            });
+            ui.add_space(3.);
+            self.tabs[self.active].navigate(ui);
+        });
+        SidePanel::left("places").default_width(195.).width_range(160. ..=290.).frame(egui::Frame::new().fill(SIDEBAR).inner_margin(9)).show(ctx,|ui|{
+            let tab=&mut self.tabs[self.active];
+            if place(ui,"Home","\u{e80f}",tab.home()){tab.go(PathBuf::new());}
+            ScrollArea::vertical().max_height((ui.available_height()-48.).max(100.)).auto_shrink([false,false]).show(ui,|ui|{
+                ui.add_space(14.);ui.weak("   Pinned");ui.add_space(4.);
+                for p in &self.places{
+                    if place(ui,&p.name,p.icon,tab.path==p.path){tab.go(p.path.clone());}
+                }
+                ui.add_space(14.);ui.weak("   Drives");ui.add_space(4.);
+                for d in &self.drives{
+                    if place(ui,&format!("Drive  {}",d.path.display()),"\u{eda2}",tab.path==d.path){tab.go(d.path.clone());}
+                    let (r,_)=ui.allocate_exact_size(vec2(ui.available_width(),5.),Sense::hover());
+                    meter(ui,Rect::from_min_max(r.min+vec2(38.,0.),r.max-vec2(9.,2.)),d);
+                }
+            });
             ui.separator();
-            ui.colored_label(MUTED, "DRIVES");
-            for path in win::drives() {
-                if ui.button(path.display().to_string()).clicked() { self.go(path); }
-            }
-            if ui.button("Browse...").clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_folder() { self.go(p); }
+            if place(ui,"Recycle Bin","\u{e74d}",false){
+                if let Err(e)=win::open(std::ffi::OsStr::new("shell:RecycleBinFolder")){self.message=e;}
             }
         });
-        CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(16)).show(ctx, |ui| self.content(ui));
-        if let Some(p) = &mut self.prompt {
-            let mut apply = false;
-            let mut cancel = false;
-            Modal::new(Id::new("edit")).show(ctx, |ui| {
+        TopBottomPanel::top("actions").frame(egui::Frame::new().fill(SURFACE).inner_margin(6)).show(ctx,|ui|{
+            self.toolbar(ui);
+            if !self.message.is_empty(){
+                ui.horizontal_wrapped(|ui|{
+                    if ui.button("Dismiss").clicked(){self.message.clear();}
+                    ui.colored_label(RED,&self.message);
+                });
+            }
+        });
+        if self.other.is_none()&&self.preview&&!self.tabs[self.active].home(){
+            SidePanel::right("inspect").default_width(250.).width_range(185. ..=390.).show(ctx,|ui|self.inspect(ui));
+        }
+        CentralPanel::default().frame(egui::Frame::new().fill(SURFACE).inner_margin(8)).show(ctx,|ui|{
+            if let Some(other)=self.other{
+                let (left,right)=(self.active.min(other),self.active.max(other));
+                ui.spacing_mut().item_spacing.x=12.;
+                ui.columns(2,|cols|{self.pane(&mut cols[0],left);self.pane(&mut cols[1],right);});
+            }else{self.pane(ui,self.active);}
+        });
+        if let Some(p)=&mut self.prompt{
+            let (mut apply,mut cancel)=(false,false);
+            Modal::new(Id::new("confirm")).show(ctx,|ui|{
+                ui.set_width(385.);
                 ui.heading(p.action);
-                ui.label(p.target.display().to_string());
-                if p.action != "Recycle" { ui.text_edit_singleline(&mut p.name); }
-                else { ui.label("Move this item and its contents to the Recycle Bin?"); }
-                ui.horizontal(|ui| {
-                    cancel = ui.button("Cancel").clicked();
-                    apply = ui.button(p.action).clicked();
+                if p.action=="Recycle"{
+                    ui.label(format!("Move {} selected item(s) and their contents to the Recycle Bin?",p.paths.len()));
+                    for path in p.paths.iter().take(4){ui.weak(path.display().to_string());}
+                }else{
+                    ui.weak(p.paths[0].display().to_string());
+                    let name=ui.add(TextEdit::singleline(&mut p.name).desired_width(f32::INFINITY));
+                    if !name.has_focus(){name.request_focus();}
+                    apply=ui.input(|i|i.key_pressed(Key::Enter));
+                }
+                ui.horizontal(|ui|{
+                    cancel=ui.button("Cancel").clicked();
+                    apply|=ui.add_enabled(self.work.is_none(),Button::new(p.action).fill(SELECT)).clicked();
                 });
             });
-            if apply {
-                match p.apply() {
-                    Ok(()) => self.load(),
-                    Err(e) => self.error = e,
-                }
+            if cancel||ctx.input(|i|i.key_pressed(Key::Escape)){self.prompt=None;}
+            else if apply&&self.work.is_none(){
+                let prompt=self.prompt.take().unwrap();
+                self.work=Some(worker(move||prompt.apply()));
             }
-            if apply || cancel || ctx.input(|i| i.key_pressed(Key::Escape)) { self.prompt = None; }
         }
     }
 }

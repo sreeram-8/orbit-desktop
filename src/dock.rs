@@ -191,7 +191,7 @@ impl Dock {
             p.rect_filled(Rect::from_center_size(pos2(x+20.+(i%2) as f32*10.,Y-5.+(i/2) as f32*10.),
                 Vec2::splat(8.)),3,if i==1 { WHITE } else { LILAC });
         }
-        if hit(ui,"files",x+44.,38.,"Open Files · RustyFiles").clicked() { self.launch("files"); }
+        if hit(ui,"files",x+44.,38.,"Open Orbit Files").clicked() { self.launch("files"); }
         p.rect_filled(Rect::from_min_size(pos2(x+51.,Y-10.),vec2(12.,9.)),2,Color32::from_rgb(243,166,50));
         p.rect_filled(rect(x+51.,24.,16.).translate(vec2(0.,2.)),3,Color32::from_rgb(255,207,88));
         let pages = self.windows.len().div_ceil(slots).max(1);
