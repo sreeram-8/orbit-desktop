@@ -19,6 +19,9 @@ const RED: Color32 = Color32::from_rgb(255, 142, 139);
 
 fn main() -> eframe::Result {
     let mode = env::args_os().nth(1).unwrap_or_default();
+    if mode == "files" && open_rustyfiles(env::args_os().nth(2)).is_ok() {
+        return Ok(());
+    }
     let dock = mode != "files" && mode != "tasks";
     let title = if dock { "Orbit Dock" } else if mode == "files" { "Orbit Files" } else { "Orbit Tasks" };
     let viewport = if dock {
@@ -55,7 +58,27 @@ fn main() -> eframe::Result {
         }))
 }
 
+// Use the packaged file manager only. Never search PATH or the working
+// directory for a program to run. A standalone Orbit still has basic Files.
+fn open_rustyfiles(folder: Option<std::ffi::OsString>) -> std::io::Result<()> {
+    let exe = env::current_exe()?;
+    let root = exe.with_file_name("RustyFiles");
+    let program = root.join("current").join("rustyfiles.exe");
+    let mut cmd = Command::new(&program);
+    cmd.current_dir(root.join("current"));
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        let config = std::path::PathBuf::from(local).join("Orbit Desktop").join("Files");
+        std::fs::create_dir_all(&config)?;
+        cmd.env("RUSTYFILES_CONFIG_DIR", config);
+    }
+    if let Some(path) = folder.map(std::path::PathBuf::from) {
+        if path.is_absolute() && path.is_dir() { cmd.arg(path); }
+    }
+    cmd.spawn().map(|_| ())
+}
+
 fn launch(mode: &str) -> std::io::Result<()> {
+    if mode == "files" && open_rustyfiles(None).is_ok() { return Ok(()); }
     Command::new(env::current_exe()?).arg(mode).spawn().map(|_| ())
 }
 

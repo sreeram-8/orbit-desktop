@@ -191,7 +191,7 @@ impl Dock {
             p.rect_filled(Rect::from_center_size(pos2(x+20.+(i%2) as f32*10.,Y-5.+(i/2) as f32*10.),
                 Vec2::splat(8.)),3,if i==1 { WHITE } else { LILAC });
         }
-        if hit(ui,"files",x+44.,38.,"Open Files").clicked() { self.launch("files"); }
+        if hit(ui,"files",x+44.,38.,"Open Files · RustyFiles").clicked() { self.launch("files"); }
         p.rect_filled(Rect::from_min_size(pos2(x+51.,Y-10.),vec2(12.,9.)),2,Color32::from_rgb(243,166,50));
         p.rect_filled(rect(x+51.,24.,16.).translate(vec2(0.,2.)),3,Color32::from_rgb(255,207,88));
         let pages = self.windows.len().div_ceil(slots).max(1);
@@ -215,7 +215,7 @@ impl Dock {
             if response.clicked() { win::switch(window); }
         }
         let end = x+width+8.;
-        pill(&p,end,42.,false);
+        pill(&p,end,80.,false);
         if pages>1 {
             if hit(ui,"next",end,42.,"Next group of windows").clicked() { self.page=(self.page+1)%pages; }
             label(&p,end+21.,Y,&format!("{}/{}",self.page+1,pages),12.,WHITE);
@@ -224,6 +224,13 @@ impl Dock {
             p.circle_stroke(pos2(end+21.,Y),9.,Stroke::new(1.6,DIM));
             p.line_segment([pos2(end+21.,Y),pos2(end+26.,Y-5.)],Stroke::new(2.,LILAC));
         }
+        p.vline(end+40.,Y-9. ..=Y+9.,Stroke::new(1.,Color32::from_white_alpha(45)));
+        let quit = hit(ui,"quit",end+42.,36.,"Quit Orbit Dock");
+        let ink = if quit.hovered() { RED } else { DIM };
+        for dy in [-5.,5.] {
+            p.line_segment([pos2(end+54.,Y-dy),pos2(end+64.,Y+dy)],Stroke::new(1.7,ink));
+        }
+        if quit.clicked() { ui.ctx().send_viewport_cmd(ViewportCommand::Close); }
     }
 }
 
@@ -239,7 +246,7 @@ impl eframe::App for Dock {
         let cpu = screen >= 820.;
         let controls = screen >= 620.;
         let prefix = (if cpu { 118. } else { 0. }) + (if controls { 166. } else { 0. });
-        let fixed = prefix+244.+8.+88.+50.+16.;
+        let fixed = prefix+244.+8.+88.+88.+16.;
         let capacity = (((screen-fixed)/38.) as usize).clamp(1,14);
         let slots = self.windows.len().max(1).min(capacity);
         let size = vec2(fixed+38.*slots as f32,60.);
