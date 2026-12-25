@@ -1,5 +1,5 @@
-Orbit Desktop 0.4.0  |  Files preview
+Orbit Desktop 0.3.0  |  Files preview
 
 Close older Orbit windows before updating. This installs Orbit Files, Dock and Tasks for your Windows account. Open Orbit Files directly from Start.
 
-Files builds on RustyFiles 1.3.4 by Özer Güzel. The installer does not change Explorer defaults or startup. Leave optional Windows integrations disabled to keep those defaults. If you enable any, disable them in Files before uninstalling Orbit from Installed apps. Preferences are retained.
+No changes are made to Explorer defaults, startup or your separate RustyFiles installation. You can uninstall Orbit Desktop from Windows Settings > Apps > Installed apps.

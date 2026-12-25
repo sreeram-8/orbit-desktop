@@ -1,31 +1,38 @@
-# Orbit Desktop 0.4.0 · Windows x64 preview
+# Orbit Desktop · 0.3.0
 
-Orbit combines a floating dock, a process monitor and **RustyFiles 1.3.4**. The Files window uses the upstream GPUI interface, file engine, menus and settings. It retains the RustyFiles name and graphics inside the window. This is an independent Orbit build.
+Orbit Files is a native Rust file manager inspired by the layout of [RustyFiles](https://github.com/gelenmedya/rustyfiles). This version uses Orbit's own UI and file operations. It does not bundle or start RustyFiles.
 
 ## Open Files
 
-Choose a successful [Windows build](https://github.com/sreeram-8/orbit-desktop/actions/workflows/windows.yml). The hosted job compiles and packages the app. It does not exercise the UI. Builds are unsigned.
+Download an artifact from the [latest successful Windows build](https://github.com/sreeram-8/orbit-desktop/actions/workflows/windows.yml). These are unsigned previews. The hosted build compiles the app without testing the desktop UI.
 
-| Package | How to open Files |
+- **Portable** — double-click `Orbit-Files.exe` to open the file manager directly. This is a copy of the suite executable that selects Files by filename. Keep the name unchanged. The regular `orbit-desktop.exe` opens the dock.
+- **Setup** — adds Orbit Files, Dock and Tasks to the Start menu for your Windows account. Close older Orbit windows before upgrading. Remove from Settings → Apps → Installed apps. Orbit does not replace Explorer, change file associations or start at login.
+
+## Working in Files
+
+Home shows your personal folders and drive capacity. Click a breadcrumb to navigate or press Ctrl+L to type an absolute folder path. Ctrl+F filters names in the current folder. Click a column to sort and click again to reverse. Double-click a row to open. Ctrl and Shift support multiple selection. Right-click for actions.
+
+| Shortcut | Action |
 | --- | --- |
-| Orbit-Portable-x64 | Extract the entire ZIP to a new folder. Keep the helpers beside the executables and open **Orbit-Files.exe**. |
-| Orbit-Setup-x64 | Close older Orbit windows. Install for your Windows account, then select **Orbit Files** from Start. |
+| Ctrl+T / Ctrl+W | New tab / close tab |
+| Middle-click a folder | Open in another tab |
+| Alt+Left / Right / Up | Back / forward / parent |
+| F6 | Split or return to a single pane |
+| Space | Toggle the single-pane preview |
+| Ctrl+A | Select all visible rows |
+| Ctrl+C / X / V | Copy / cut / paste within Orbit Files |
+| Ctrl+Shift+N / F2 / Delete | Create folder / rename / request recycling |
+| F5 | Rescan the folder |
 
-You can also use the folder button on Orbit Dock. The dock and task monitor have their own windows. The rightmost × closes the Orbit dock.
+To copy between folders, press F6, click the destination pane and navigate to a folder. Select items in the source pane and choose **Copy across**. Windows handles the transfer. Duplicate names request automatic renaming. If interrupted, check both folders. Copy and cut use an internal list for this Orbit window. Copy path puts text on the Windows clipboard.
 
-- **Navigation** — open Home for pinned folders and drives. Use Ctrl+T for another tab and Ctrl+L to enter a path.
-- **Layout** — use the view controls to adjust the details, preview and pane layout. Settings, display scale, Windows transparency and first-run prompts affect what you see.
-- **Configuration** — Files uses `%LOCALAPPDATA%\Orbit Desktop\Files` and a separate window identity. It does not import your existing RustyFiles session, layout or saved preferences. No separate RustyFiles installation is required.
-- **Windows integration** — leave optional default file manager, shell, dock and startup switches off to keep Windows as it is. These can affect Windows beyond the app. Disable any options you turned on before uninstalling from Installed apps. Preferences remain on disk.
+Preview supports common images, a 16 KB excerpt of supported text files, and a count of direct folder entries. Large or unsupported files show details only. Changes from other apps may need F5. Use disposable files for first trials. File operations affect real data.
 
-File operations affect real files. Use disposable data when evaluating the preview. Use the Orbit builds for updates. The upstream installer and updater are not included.
+## Other modes
 
-## Source and attribution
+Launch `orbit-desktop.exe` for the floating dock or add `tasks` for the process monitor. The dock's rightmost × closes it. Tasks can terminate processes after confirmation, which can lose unsaved work.
 
-This preview has not been cleared for commercial distribution. The package includes upstream notices, Unicode and icon notices, font licenses, and a Cargo dependency inventory with license files found at build time. The inventory may include unlinked crates or omit notices in nonstandard locations. Review the actual shipped assets, third-party license obligations and branding before distributing a release.
+## Building
 
-Files incorporates [RustyFiles by Özer Güzel (gelenmedya)](https://github.com/gelenmedya/rustyfiles/tree/2b7940947639e814be8354182bf47145d4df56d2), copyright © 2026 Özer Güzel, under the [MIT license](https://github.com/gelenmedya/rustyfiles/blob/2b7940947639e814be8354182bf47145d4df56d2/LICENSE). The original license is distributed as `RustyFiles-LICENSE.txt`. The upstream project does not publish or endorse this Orbit build.
-
-The [Windows workflow](.github/workflows/windows.yml) checks out that exact source revision into a dedicated `upstream` build directory. [build.ps1](packaging/build.ps1) adapts the build checkout's binary entry point to [Orbit's mode dispatcher](src/main.rs) and adds [the Orbit library](src/orbit.rs) as a path dependency. The file manager library stays unmodified. Cargo uses the upstream workspace, patches, Windows resource build and lockfile as its starting point, resolving the extra Orbit dependencies during the build.
-
-The portable package has two filenames for the same compiled program. `orbit-desktop.exe` starts the dock by default, `orbit-desktop.exe tasks` opens Tasks and `orbit-desktop.exe files` opens Files. The installer needs only the main executable plus the companion programs, dialog library and notices. Building the root Cargo library alone does not produce the complete application.
+The GitHub-hosted Windows workflow compiles x64 release mode with Cargo and packages the results with Inno Setup. The app uses egui, sysinfo and Windows APIs. The file browser is in [src/files.rs](src/files.rs), with storage and rendering helpers in [src/files](src/files).

@@ -10,29 +10,19 @@ permissions:
 jobs:
   build:
     runs-on: windows-2025
-    timeout-minutes: 90
-    env:
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "32"
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
-      CARGO_INCREMENTAL: "0"
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Check out RustyFiles 1.3.4 source
-        uses: actions/checkout@v6
-        with:
-          repository: gelenmedya/rustyfiles
-          ref: 2b7940947639e814be8354182bf47145d4df56d2
-          path: upstream
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: upstream
-          cache-on-failure: true
-      - name: Compile Orbit and RustyFiles together
-        run: ./packaging/build.ps1
+      - name: Compile Windows x64 on the hosted runner
+        run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Add Orbit to the Windows bundle
+        run: |
+          New-Item -ItemType Directory bundle | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/orbit-desktop.exe bundle/
+          Copy-Item README.md bundle/
+          Copy-Item bundle/orbit-desktop.exe bundle/Orbit-Files.exe
       - name: Upload portable folder
         uses: actions/upload-artifact@v6
         with:
