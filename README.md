@@ -1,6 +1,6 @@
-# Orbit Desktop · 0.3.0
+# Orbit Desktop · 0.3.1
 
-Orbit Files is a native Rust file manager inspired by the layout of [RustyFiles](https://github.com/gelenmedya/rustyfiles). This version uses Orbit's own UI and file operations. It does not bundle or start RustyFiles.
+Orbit Files is an independent Rust file manager based on the 0.3.0 code. It uses Windows shell icons and an Explorer-style dark layout. It does not build, bundle or launch RustyFiles. Earlier 0.4.0 builds used RustyFiles and remain separate in Git history.
 
 ## Open Files
 
@@ -11,11 +11,14 @@ Download an artifact from the [latest successful Windows build](https://github.c
 
 ## Working in Files
 
-Home shows your personal folders and drive capacity. Click a breadcrumb to navigate or press Ctrl+L to type an absolute folder path. Ctrl+F filters names in the current folder. Click a column to sort and click again to reverse. Double-click a row to open. Ctrl and Shift support multiple selection. Right-click for actions.
+Home shows personal folders, Quick access pins and drive capacity. Right-click a folder to pin it. Pins persist in %LOCALAPPDATA%\Orbit Desktop\pins.txt. Use View for Details or Large icons. Click a breadcrumb to navigate or press Ctrl+L to type an absolute folder path. Click a column to sort and click again to reverse. Double-click to open. Ctrl and Shift support multiple selection.
+
+Ctrl+F filters this folder as you type. Press Enter to search subfolders by name, or click the magnifier. Stop cancels the scan. Right-click a match to open its location in another tab. Recursive search stops at 10,000 matches. Recursive searches and folder-size scans skip inaccessible entries and reparse points, including junctions and some cloud files. Reported sizes sum file lengths rather than space allocated on disk.
 
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+T / Ctrl+W | New tab / close tab |
+| Ctrl+Shift+T / Ctrl+Tab | Reopen a closed location / cycle tabs |
 | Middle-click a folder | Open in another tab |
 | Alt+Left / Right / Up | Back / forward / parent |
 | F6 | Split or return to a single pane |
@@ -27,7 +30,9 @@ Home shows your personal folders and drive capacity. Click a breadcrumb to navig
 
 To copy between folders, press F6, click the destination pane and navigate to a folder. Select items in the source pane and choose **Copy across**. Windows handles the transfer. Duplicate names request automatic renaming. If interrupted, check both folders. Copy and cut use an internal list for this Orbit window. Copy path puts text on the Windows clipboard.
 
-Preview supports common images, a 16 KB excerpt of supported text files, and a count of direct folder entries. Large or unsupported files show details only. Changes from other apps may need F5. Use disposable files for first trials. File operations affect real data.
+In Split view, the comparison button next to Copy across selects visible entries with names missing from the other folder. It compares immediate names without checking file contents, sizes or timestamps. Review the selection before copying.
+
+Preview supports common images, a 16 KB excerpt of supported text files, and a count of direct folder entries. Select a folder and choose Calculate folder size in Preview for a cancellable scan. Large or unsupported files show details only. Changes from other apps may need F5. Use disposable files for first trials. File operations affect real data.
 
 ## Other modes
 
