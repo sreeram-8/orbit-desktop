@@ -22,6 +22,8 @@ File operations affect real files. Use disposable data when evaluating the previ
 
 ## Source and attribution
 
+This preview has not been cleared for commercial distribution. The package includes upstream notices, Unicode and icon notices, font licenses, and a Cargo dependency inventory with license files found at build time. The inventory may include unlinked crates or omit notices in nonstandard locations. Review the actual shipped assets, third-party license obligations and branding before distributing a release.
+
 Files incorporates [RustyFiles by Özer Güzel (gelenmedya)](https://github.com/gelenmedya/rustyfiles/tree/2b7940947639e814be8354182bf47145d4df56d2), copyright © 2026 Özer Güzel, under the [MIT license](https://github.com/gelenmedya/rustyfiles/blob/2b7940947639e814be8354182bf47145d4df56d2/LICENSE). The original license is distributed as `RustyFiles-LICENSE.txt`. The upstream project does not publish or endorse this Orbit build.
 
 The [Windows workflow](.github/workflows/windows.yml) checks out that exact source revision into a dedicated `upstream` build directory. [build.ps1](packaging/build.ps1) adapts the build checkout's binary entry point to [Orbit's mode dispatcher](src/main.rs) and adds [the Orbit library](src/orbit.rs) as a path dependency. The file manager library stays unmodified. Cargo uses the upstream workspace, patches, Windows resource build and lockfile as its starting point, resolving the extra Orbit dependencies during the build.
