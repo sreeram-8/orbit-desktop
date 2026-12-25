@@ -1,7 +1,7 @@
 [Setup]
 AppId=OrbitDesktop.sreeram8
 AppName=Orbit Desktop
-AppVersion=0.2.0
+AppVersion=0.3.0
 AppPublisher=Orbit Desktop
 AppPublisherURL=https://github.com/sreeram-8/orbit-desktop
 DefaultDirName={localappdata}\Programs\Orbit Desktop
@@ -12,7 +12,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 WizardStyle=modern
 OutputDir=..\dist
-OutputBaseFilename=Orbit-Desktop-0.2.0-Setup-x64
+OutputBaseFilename=Orbit-Desktop-0.3.0-Setup-x64
 UninstallDisplayIcon={app}\orbit-desktop.exe
 Compression=lzma2/fast
 SolidCompression=yes
@@ -21,10 +21,11 @@ RestartApplications=no
 InfoBeforeFile=before.txt
 
 [Files]
-Source: "..\bundle\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\bundle\orbit-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\bundle\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Orbit Dock"; Filename: "{app}\orbit-desktop.exe"
-Name: "{group}\Orbit Files (RustyFiles)"; Filename: "{app}\orbit-desktop.exe"; Parameters: "files"; IconFilename: "{app}\RustyFiles\current\rustyfiles.exe"
+Name: "{group}\Orbit Files"; Filename: "{app}\orbit-desktop.exe"; Parameters: "files"
 Name: "{group}\Orbit Tasks"; Filename: "{app}\orbit-desktop.exe"; Parameters: "tasks"
 Name: "{group}\Uninstall Orbit Desktop"; Filename: "{uninstallexe}"
