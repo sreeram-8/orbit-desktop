@@ -1,6 +1,8 @@
 use super::*;
 use std::{collections::BTreeSet, fs, path::{Path,PathBuf}};
 mod data;
+mod walk;
+use walk::Walk;
 mod view;
 use data::*;
 use view::*;
@@ -11,7 +13,8 @@ struct Place {name:String,icon:&'static str,path:PathBuf}
 struct Tab {
     path:PathBuf, back:Vec<PathBuf>, forward:Vec<PathBuf>,
     entries:Vec<Entry>, scan:Option<Job<Vec<Entry>>>, error:String,
-    selected:BTreeSet<usize>, anchor:Option<usize>,
+    selected:BTreeSet<usize>, anchor:Option<usize>, reveal:Option<usize>,
+    search:Option<Walk>, deep:bool, summary:String, grid:bool,
     query:String, sort:usize, reverse:bool, edit:Option<String>, generation:u64,
 }
 impl Tab {
@@ -26,10 +29,23 @@ impl Tab {
     }
     fn load(&mut self){
         self.generation+=1;
+        self.search=None; self.deep=false; self.summary.clear();self.reveal=None;
         self.selected.clear();self.anchor=None;self.entries.clear();self.edit=None;
         self.error.clear();
         let dir=self.path.clone();
         self.scan=if self.home(){None}else{Some(worker(move||scan(dir)))};
+    }
+    fn find(&mut self){
+        if self.home() || self.query.trim().is_empty() {return;}
+        self.scan=None;
+        self.entries.clear();
+        self.error.clear();
+        self.summary.clear();
+        self.selected.clear();
+        self.anchor=None;
+        self.generation+=1;
+        self.deep=true;
+        self.search=Some(Walk::start(self.path.clone(),Some(self.query.trim().to_lowercase())));
     }
     fn order(&mut self){
         let (sort,reverse)=(self.sort,self.reverse);
@@ -40,11 +56,19 @@ impl Tab {
         if reverse{self.entries.reverse();self.entries.sort_by_key(|e|!e.folder);}
         self.selected.clear();self.anchor=None;
     }
+    fn select_missing(&mut self,names:&BTreeSet<String>){
+        self.selected=self.visible().into_iter().filter(|i|{
+            !names.contains(&self.entries[*i].name.to_lowercase())
+        }).collect();
+        self.anchor=self.selected.first().copied();
+        self.reveal=self.anchor;
+        self.summary=format!("{} names missing from the other folder",self.selected.len());
+    }
     fn paths(&self)->Vec<PathBuf>{
         self.selected.iter().map(|&i|self.entries[i].path.clone()).collect()
     }
     fn visible(&self)->Vec<usize>{
-        let q=self.query.to_lowercase();
+        let q=self.query.trim().to_lowercase();
         self.entries.iter().enumerate().filter_map(|(i,e)|(q.is_empty()||e.name.to_lowercase().contains(&q)).then_some(i)).collect()
     }
     fn navigate(&mut self,ui:&mut Ui){
@@ -61,7 +85,7 @@ impl Tab {
             }
             if tool(ui,"\u{e72c}","Refresh  F5",false,true)||ui.input(|i|i.key_pressed(Key::F5)){self.load();}
             ui.add_space(6.);
-            let w=ui.available_width()-229.;
+            let w=ui.available_width()-280.;
             let focus=ui.input(|i|i.modifiers.ctrl&&i.key_pressed(Key::L));
             if focus {self.edit=Some(self.path.display().to_string());}
             if let Some(address)=&mut self.edit{
@@ -74,7 +98,7 @@ impl Tab {
                 }else if ui.input(|i|i.key_pressed(Key::Escape))||resp.lost_focus(){self.edit=None;}
             }else{
                 let (r,res)=ui.allocate_exact_size(vec2(w,31.),Sense::hover());
-                ui.painter().rect_filled(r,8,TILE);
+                ui.painter().rect_filled(r,4,TILE);
                 let mut x=r.left()+8.;
                 let mut target=None;
                 let mut pieces=Vec::new();
@@ -106,23 +130,33 @@ impl Tab {
             }
             ui.add_space(8.);
             ui.add_enabled_ui(!self.home(),|ui|{
-                let resp=ui.add_sized([211.,29.],TextEdit::singleline(&mut self.query).hint_text("Filter this folder     Ctrl+F"));
+                let resp=ui.add_sized([200.,31.],TextEdit::singleline(&mut self.query).hint_text("Search  (Ctrl+F)"))
+                    .on_hover_text("Type to filter. Press Enter to search subfolders.");
                 if ui.input(|i|i.modifiers.ctrl&&i.key_pressed(Key::F)){resp.request_focus();}
-                if resp.changed(){self.selected.clear();self.anchor=None;}
+                if resp.changed(){
+                    self.selected.clear();self.anchor=None;
+                    if self.deep{self.load();}
+                }
+                if tool(ui,"\u{e721}","Search subfolders   Enter",self.deep,!self.query.trim().is_empty())
+                    || (resp.lost_focus()&&ui.input(|i|i.key_pressed(Key::Enter))){self.find();}
+                if tool(ui,"\u{e711}","Clear search",false,!self.query.is_empty()){
+                    self.query.clear();self.load();
+                }
             });
         });
     }
 }
 
 #[derive(Clone,Copy)]
-enum Action { New,Copy,Cut,Paste,Other,Rename,Recycle,Open,Tab,Path,All }
+enum Action { New,Copy,Cut,Paste,Other,Rename,Recycle,Open,Tab,Path,All,Pin,Containing }
 
-fn list(ui:&mut Ui,t:&mut Tab)->Option<Action>{
+fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons)->Option<Action>{
     let mut action=None;
     let width=ui.available_width()-15.;
     let date=if width>500.{151.}else{0.};
     let kind=if width>620.{85.}else{0.};
     let name=width-89.-date-kind;
+    if !t.grid {
     let cols=[name,date,kind,89.];
     let (r,_)=ui.allocate_exact_size(vec2(width,28.),Sense::hover());
     let mut x=r.left();
@@ -137,6 +171,17 @@ fn list(ui:&mut Ui,t:&mut Tab)->Option<Action>{
         x+=w;
     }
     ui.separator();
+    }
+    if let Some(search)=&t.search{
+        let n=search.visited();
+        ui.horizontal(|ui|{
+            ui.spinner();
+            ui.label(format!("Searching subfolders   ·   {n} checked"));
+            if ui.button("Stop").clicked(){t.query.clear();t.load();}
+        });
+        return None;
+    }
+    if !t.summary.is_empty(){ui.weak(&t.summary);}
     if !t.error.is_empty(){ui.colored_label(RED,&t.error);}
     if t.scan.is_some(){ui.spinner();return None;}
     let visible=t.visible();
@@ -144,11 +189,24 @@ fn list(ui:&mut Ui,t:&mut Tab)->Option<Action>{
     let count=visible.len();
     let total:u64=t.selected.iter().map(|i|t.entries[*i].size).sum();
     let h=(ui.available_height()-33.).max(40.);
-    ScrollArea::vertical().id_salt((&t.path,t.generation)).max_height(h).auto_shrink([false,false]).show_rows(ui,29.,count,|ui,range|{
+    let cols=if t.grid{((width/115.) as usize).max(1)}else{1};
+    let row_h=if t.grid{108.}else if t.deep{46.}else{28.};
+    let cell_width=width/cols as f32;
+    let mut area=ScrollArea::vertical().id_salt((&t.path,t.generation,t.grid)).max_height(h).auto_shrink([false,false]);
+    if let Some(index)=t.reveal.take(){
+        if let Some(i)=visible.iter().position(|&n|n==index){
+            let y=(i/cols) as f32*(row_h+ui.spacing().item_spacing.y);
+            area=area.vertical_scroll_offset((y-h*0.35).max(0.));
+        }
+    }
+    area.show_rows(ui,row_h,count.div_ceil(cols),|ui,range|{
         for row in range{
-            let idx=visible[row];
+            let (strip,_)=ui.allocate_exact_size(vec2(width,row_h),Sense::hover());
+            for col in 0..cols{
+            let Some(&idx)=visible.get(row*cols+col) else{break;};
             let e=&t.entries[idx];
-            let (r,res)=ui.allocate_exact_size(vec2(width,29.),Sense::click());
+            let r=Rect::from_min_size(strip.min+vec2(col as f32*cell_width,0.),vec2(cell_width,row_h));
+            let res=ui.interact(r,ui.id().with(("entry",t.generation,idx)),Sense::click());
             if res.clicked() || (res.secondary_clicked()&&!t.selected.contains(&idx)){
                 let mods=ui.input(|i|i.modifiers);
                 if !mods.ctrl {t.selected.clear();}
@@ -164,18 +222,31 @@ fn list(ui:&mut Ui,t:&mut Tab)->Option<Action>{
             if res.middle_clicked()&&e.folder{t.selected.clear();t.selected.insert(idx);action=Some(Action::Tab);}
             let sel=t.selected.contains(&idx);
             if sel||res.hovered(){ui.painter().rect_filled(r,6,if sel{SELECT}else{TILE});}
-            let origin=r.left_center();
-            icon(ui,origin+vec2(17.,0.),&e.kind);
+            if t.grid {
+                shell(ui,icons,&e.kind,None,r.center_top()+vec2(0.,35.),52.);
+                let label=ui.painter().layout(e.name.clone(),FontId::proportional(13.),INK,cell_width-10.);
+                ui.painter().with_clip_rect(ui.clip_rect().intersect(r)).galley(
+                    r.center_top()+vec2(-label.size().x/2.,66.),label,INK);
+            }else{
+            let origin=r.left_center()-vec2(0.,if t.deep{9.}else{0.});
+            shell(ui,icons,&e.kind,None,origin+vec2(16.,0.),18.);
+            if t.deep{
+                let parent=e.path.parent().unwrap_or(Path::new("")).display().to_string();
+                text(ui,origin+vec2(34.,19.),&parent,12.,MUTED,width-48.);
+            }
             text(ui,origin+vec2(34.,0.),&e.name,14.,INK,name-41.);
             text(ui,origin+vec2(name+8.,0.),&e.modified(),13.,MUTED,date-10.);
             text(ui,origin+vec2(name+date+8.,0.),&e.kind,13.,MUTED,kind-10.);
-            if !e.folder{text(ui,r.right_center()-vec2(81.,0.),&bytes(e.size),13.,MUTED,82.);}
-            res.on_hover_text(&e.name).context_menu(|ui|{
-                for (label,cmd) in [("Open",Action::Open),("Open folder in new tab",Action::Tab),("Copy",Action::Copy),("Cut",Action::Cut),("Copy path",Action::Path),("Rename",Action::Rename),("Recycle",Action::Recycle)]{
-                    if matches!(cmd,Action::Tab)&&!e.folder{continue;}
+            if !e.folder{text(ui,origin+vec2(width-81.,0.),&bytes(e.size),13.,MUTED,82.);}
+            }
+            res.on_hover_text(e.path.display().to_string()).context_menu(|ui|{
+                for (label,cmd) in [("Open",Action::Open),("Open folder in new tab",Action::Tab),("Open file location",Action::Containing),("Pin / unpin Quick access",Action::Pin),("Copy",Action::Copy),("Cut",Action::Cut),("Copy path",Action::Path),("Rename",Action::Rename),("Recycle",Action::Recycle)]{
+                    if matches!(cmd,Action::Tab|Action::Pin)&&!e.folder{continue;}
+                    if matches!(cmd,Action::Containing)&&!t.deep{continue;}
                     if ui.button(label).clicked(){action=Some(cmd);ui.close_menu();}
                 }
             });
+            }
         }
     });
     ui.separator();
@@ -184,6 +255,7 @@ fn list(ui:&mut Ui,t:&mut Tab)->Option<Action>{
 }
 
 pub struct Files {
+    icons:Icons,pins:Vec<PathBuf>,closed:Vec<PathBuf>,size_job:Option<Walk>,
     tabs:Vec<Tab>,active:usize,other:Option<usize>,places:Vec<Place>,drives:Vec<Drive>,
     disks:Option<Job<Vec<Drive>>>,clip:Vec<PathBuf>,cut:bool,work:Option<Job<()>>,
     prompt:Option<Prompt>,message:String,preview:bool,preview_path:Option<PathBuf>,
@@ -201,8 +273,8 @@ impl Files {
         if let Some(path)=env::var_os("OneDrive"){places.push(Place{name:"OneDrive".into(),path:path.into(),icon:"\u{e753}"});}
         let mut first=Tab::default();
         if let Some(path)=env::args_os().nth(2).map(PathBuf::from).filter(|p|p.is_absolute()){first.go(path);}
-        Self{tabs:vec![first],active:0,other:None,places,drives:vec![],disks:Some(worker(drives)),
-            clip:vec![],cut:false,work:None,prompt:None,message:String::new(),preview:true,
+        Self{icons:Icons::new(),pins:walk::pins(),closed:Vec::new(),size_job:None,tabs:vec![first],active:0,other:None,places,drives:vec![],disks:Some(worker(drives)),
+            clip:vec![],cut:false,work:None,prompt:None,message:String::new(),preview:false,
             preview_path:None,loading:None,texture:None,description:String::new()}
     }
     fn add(&mut self,path:PathBuf){
@@ -211,7 +283,8 @@ impl Files {
     }
     fn close(&mut self,index:usize){
         self.other=None;
-        self.tabs.remove(index);
+        self.closed.push(self.tabs.remove(index).path);
+        if self.closed.len()>20 {self.closed.remove(0);}
         if self.tabs.is_empty(){self.tabs.push(Tab::default());}
         if index<self.active||self.active>=self.tabs.len(){self.active=self.active.saturating_sub(1);}
     }
@@ -230,6 +303,13 @@ impl Files {
         let paths=tab.paths();
         let first=paths.first().cloned();
         match cmd {
+            Action::Pin=>if let Some(path)=first.filter(|p|p.is_dir()){
+                if self.pins.contains(&path){self.pins.retain(|p|p!=&path);}
+                else if self.places.iter().any(|p|p.path==path){self.message="This folder is already in Quick access".into();}
+                else {self.pins.push(path);}
+                if let Err(e)=walk::save_pins(&self.pins){self.message=e;}
+            }
+            Action::Containing=>if let Some(path)=first.and_then(|p|p.parent().map(Path::to_owned)){self.add(path);}
             Action::All=>tab.selected=tab.visible().into_iter().collect(),
             Action::Copy|Action::Cut if first.is_some()=>{
                 self.cut=matches!(cmd,Action::Cut);
@@ -258,13 +338,20 @@ impl Files {
     }
     fn toolbar(&mut self,ui:&mut Ui){
         let tab=&self.tabs[self.active];
+        let grid=tab.grid;
+        let mut sort=None;
+        let mut view_mode=None;
+        let mut split=false;
+        let mut compare=false;
         let n=tab.selected.len();
         let ready=!tab.home() && self.work.is_none() && tab.scan.is_none();
         let mut cmd=None;
         ui.horizontal(|ui|{
             ui.spacing_mut().item_spacing.x=2.;
+            ui.add_space(4.);
+            if ui.add_enabled(ready,Button::new("\u{e710}   New folder").frame(false)).on_hover_text("Ctrl+Shift+N").clicked(){cmd=Some(Action::New);}
+            ui.separator();
             for (icon,hint,action,enabled) in [
-                ("\u{e8f4}","New folder  Ctrl+Shift+N",Action::New,ready),
                 ("\u{e8c6}","Cut in Orbit  Ctrl+X",Action::Cut,n>0),
                 ("\u{e8c8}","Copy in Orbit  Ctrl+C",Action::Copy,n>0),
                 ("\u{e77f}","Paste in Orbit  Ctrl+V",Action::Paste,ready&&!self.clip.is_empty()),
@@ -273,23 +360,67 @@ impl Files {
                 ("\u{e71b}","Copy full path",Action::Path,n>0)]{
                 if tool(ui,icon,hint,false,enabled){cmd=Some(action);}
             }
+            ui.separator();
+            ui.menu_button("\u{e8cb}   Sort   \u{e70d}",|ui|{
+                for (i,name) in ["Name","Date modified","Type","Size"].iter().enumerate(){
+                    if ui.selectable_label(tab.sort==i,*name).clicked(){sort=Some(i);ui.close_menu();}
+                }
+                ui.separator();
+                if ui.button("Reverse order").clicked(){sort=Some(tab.sort);ui.close_menu();}
+            });
+            ui.menu_button("\u{e8a9}   View   \u{e70d}",|ui|{
+                if ui.selectable_label(!grid,"Details").clicked(){view_mode=Some(false);ui.close_menu();}
+                if ui.selectable_label(grid,"Large icons").clicked(){view_mode=Some(true);ui.close_menu();}
+            });
             if let Some(j)=self.other{
-                if ui.add_enabled(n>0&&ready&&!self.tabs[j].home(),Button::new("Copy across")).on_hover_text("Copy selection to the other pane").clicked(){cmd=Some(Action::Other);}
+                let target=&self.tabs[j];
+                let can_compare=ready&&!tab.deep&&!target.home()&&!target.deep
+                    &&target.scan.is_none()&&target.error.is_empty()&&tab.error.is_empty();
+                if ui.add_enabled(can_compare,Button::new("\u{e8ab}")).on_hover_text("Select names missing from the other folder").clicked(){compare=true;}
+                if ui.add_enabled(n>0&&ready&&!target.home()&&!target.deep,Button::new("Copy across")).on_hover_text("Copy selection to the other pane").clicked(){cmd=Some(Action::Other);}
             }
             if self.work.is_some(){ui.spinner();}
-            else if !self.clip.is_empty(){ui.weak(format!("{} to {}",self.clip.len(),if self.cut{"move"}else{"copy"}));}
+            else if !self.clip.is_empty()&&ui.available_width()>330.{ui.weak(format!("{} to {}",self.clip.len(),if self.cut{"move"}else{"copy"}));}
             ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                if tool(ui,"\u{e8a1}","Preview  Space",self.preview&&self.other.is_none(),self.other.is_none()){self.preview=!self.preview;}
-                if tool(ui,"\u{e89f}","Split view  F6",self.other.is_some(),true){self.split();}
+                if ui.add_enabled(self.other.is_none(),Button::new("\u{e8a1}   Preview").fill(if self.preview&&self.other.is_none(){SELECT}else{SURFACE})).on_hover_text("Space").clicked(){self.preview=!self.preview;}
+                split=ui.add(Button::new("\u{e89f}   Split").fill(if self.other.is_some(){SELECT}else{SURFACE})).on_hover_text("F6").clicked();
             });
         });
+        if split{self.split();}
+        if let Some(j)=self.other.filter(|_|compare){
+            let names=self.tabs[j].entries.iter().map(|e|e.name.to_lowercase()).collect();
+            self.tabs[self.active].select_missing(&names);
+        }
+        let tab=&mut self.tabs[self.active];
+        if let Some(i)=sort{tab.reverse=tab.sort==i&&!tab.reverse;tab.sort=i;tab.order();}
+        if let Some(grid)=view_mode{tab.grid=grid;}
         if let Some(cmd)=cmd{self.handle(ui.ctx(),cmd);}
     }
     fn keys(&mut self,ctx:&Context){
         if self.prompt.is_some()||ctx.wants_keyboard_input(){return;}
         let key=|k|ctx.input(|i|i.key_pressed(k));
         let ctrl=ctx.input(|i|i.modifiers.ctrl);
-        if ctrl&&key(Key::T){self.add(PathBuf::new());}
+        if ctrl&&key(Key::T){
+            if ctx.input(|i|i.modifiers.shift){if let Some(p)=self.closed.pop(){self.add(p);}}
+            else{self.add(PathBuf::new());}
+        }
+        if ctrl&&key(Key::Tab){self.select((self.active+1)%self.tabs.len());}
+        if !ctrl&&!ctx.input(|i|i.modifiers.alt)&&(key(Key::ArrowDown)||key(Key::ArrowUp)){
+            let tab=&mut self.tabs[self.active];
+            let visible=tab.visible();
+            if !visible.is_empty(){
+                let current=tab.anchor.and_then(|idx|visible.iter().position(|&n|n==idx));
+                let pos=match current{
+                    Some(i) if key(Key::ArrowDown)=>(i+1).min(visible.len()-1),
+                    Some(i)=>i.saturating_sub(1),
+                    None=>0,
+                };
+                if !ctx.input(|i|i.modifiers.shift){tab.selected.clear();}
+                tab.selected.insert(visible[pos]);
+                tab.anchor=Some(visible[pos]);
+                tab.reveal=tab.anchor;
+            }
+        }
         if ctrl&&key(Key::W){self.close(self.active);}
         if key(Key::F6){self.split();}
         if key(Key::Space)&&self.other.is_none(){self.preview=!self.preview;}
@@ -314,7 +445,7 @@ impl Files {
         let item=if tab.selected.len()==1{tab.selected.first().map(|i|&tab.entries[*i])}else{None};
         let path=item.map(|e|e.path.clone());
         if path!=self.preview_path{
-            self.preview_path=path;self.texture=None;self.description.clear();
+            self.size_job=None;self.preview_path=path;self.texture=None;self.description.clear();
             self.loading=item.map(|e|{
                 let (path,kind,size)=(e.path.clone(),e.kind.clone(),e.size);
                 worker(move||preview(path,kind,size))
@@ -328,9 +459,26 @@ impl Files {
         }
         egui::Frame::new().inner_margin(14).show(ui,|ui|{
             if let Some(e)=item{
+                ui.weak("Preview"); ui.add_space(6.);
                 ui.label(RichText::new(&e.name).strong().size(16.));
                 ui.weak(if e.folder{"Folder".into()}else{format!("{}    ·    {}",e.kind,bytes(e.size))});
                 ui.weak(e.modified());ui.add_space(10.);ui.separator();ui.add_space(8.);
+                if e.folder && self.loading.is_none(){
+                    if let Some(walk)=&mut self.size_job{
+                        let result=poll(&mut walk.job);
+                        let stop=ui.button(format!("Stop counting  ·  {}",walk.visited())).clicked();
+                        ui.ctx().request_repaint_after(Duration::from_millis(100));
+                        if let Some(result)=result{
+                            self.description=match result{
+                                Ok(r)=>format!("{} in {} files\n{} skipped",bytes(r.bytes),r.files,r.skipped),
+                                Err(e)=>e,
+                            };
+                            self.size_job=None;
+                        }else if stop{self.size_job=None;}
+                    }else if ui.button("Calculate folder size").clicked(){
+                        self.size_job=Some(Walk::start(e.path.clone(),None));
+                    }
+                }
                 if self.loading.is_some(){ui.spinner();ui.ctx().request_repaint_after(Duration::from_millis(60));}
                 ScrollArea::vertical().id_salt(&e.path).show(ui,|ui|{
                     if let Some(t)=&self.texture{ui.add(egui::Image::new(t).max_width(ui.available_width()).corner_radius(8));}
@@ -360,8 +508,8 @@ impl Files {
             let inside=ui.input(|i|i.pointer.interact_pos().is_some_and(|p|ui.max_rect().contains(p))&&i.pointer.any_pressed());
             if inside{focus=true;}
             if tab.home(){
-                if let Some(p)=home(ui,&self.places,&self.drives){tab.go(p);focus=true;}
-            }else{cmd=list(ui,tab);}
+                if let Some(p)=home(ui,&self.places,&self.pins,&self.drives,&mut self.icons){tab.go(p);focus=true;}
+            }else{cmd=list(ui,tab,&mut self.icons);}
         });
         if focus||cmd.is_some(){self.select(index);}
         if let Some(c)=cmd{self.handle(ui.ctx(),c);}
@@ -378,55 +526,96 @@ impl eframe::App for Files {
             self.disks=Some(worker(drives));
         }
         for t in &mut self.tabs{
+            if let Some(result)=t.search.as_mut().and_then(|s|poll(&mut s.job)){
+                t.search=None;
+                match result{
+                    Ok(r)=>{
+                        t.summary=format!("Including subfolders   ·   {} skipped{}",r.skipped,if r.limited{"   ·   first 10,000 matches"}else{""});
+                        t.entries=r.matches;
+                        t.order();
+                    }
+                    Err(e)=>t.error=e,
+                }
+            }
             if let Some(r)=poll(&mut t.scan){
                 match r{Ok(list)=>{t.entries=list;t.order();}Err(e)=>t.error=e}
             }
         }
-        if self.disks.is_some()||self.work.is_some()||self.tabs.iter().any(|t|t.scan.is_some()){
+        if self.disks.is_some()||self.work.is_some()||self.tabs.iter().any(|t|t.scan.is_some()||t.search.is_some()){
             ctx.request_repaint_after(Duration::from_millis(65));
         }
         self.keys(ctx);
         TopBottomPanel::top("navigation").frame(egui::Frame::new().fill(SIDEBAR).inner_margin(7)).show(ctx,|ui|{
             ui.horizontal(|ui|{
-                if tool(ui,"\u{e710}","New tab  Ctrl+T",false,true){self.add(PathBuf::new());}
+                let mut add=false;
                 let mut select=None;
                 let mut close=None;
                 ScrollArea::horizontal().id_salt("tabs").show(ui,|ui|{
                     ui.horizontal(|ui|{
                         for (index,t) in self.tabs.iter().enumerate(){
-                            let (r,_)=ui.allocate_exact_size(vec2(176.,33.),Sense::hover());
+                            let (r,_)=ui.allocate_exact_size(vec2(204.,34.),Sense::hover());
                             let res=ui.interact(Rect::from_min_max(r.min,r.max-vec2(28.,0.)),ui.id().with(("tab",index)),Sense::click());
                             if self.active==index||res.hovered()||self.other==Some(index){
-                                ui.painter().rect_filled(r,7,if self.active==index{EDGE}else{TILE});
+                                ui.painter().rect_filled(r,CornerRadius{nw:8,ne:8,sw:0,se:0},if self.active==index{TILE}else{EDGE});
                             }
-                            if self.active==index{ui.painter().hline(r.left()+7. ..=r.right()-7.,r.top()+1.,Stroke::new(2.,ACCENT));}
-                            glyph(ui,r.left_center()+vec2(17.,0.),if t.home(){"\u{e80f}"}else{"\u{e8b7}"},14.,ACCENT);
-                            text(ui,r.left_center()+vec2(34.,0.),&title(&t.path),14.,INK,111.);
+                            let center=r.left_center()+vec2(18.,0.);
+                            if t.home(){glyph(ui,center,"\u{e80f}",15.,ACCENT);}
+                            else{shell(ui,&mut self.icons,"Folder",None,center,18.);}
+
+                            text(ui,r.left_center()+vec2(34.,0.),&title(&t.path),14.,INK,137.);
                             let x=r.right_center()-vec2(15.,0.);
                             let quit=ui.interact(Rect::from_center_size(x,Vec2::splat(24.)),ui.id().with(("close",index)),Sense::click());
                             glyph(ui,x,"\u{e711}",10.,if quit.hovered(){Color32::WHITE}else{MUTED});
                             if res.clicked(){select=Some(index);}
                             if quit.clicked()||res.middle_clicked(){close=Some(index);}
                         }
+                        add=tool(ui,"\u{e710}","New tab   Ctrl+T",false,true);
                     });
                 });
+                if add{self.add(PathBuf::new());}
                 if let Some(i)=select{self.select(i);}
                 if let Some(i)=close{self.close(i);}
             });
-            ui.add_space(3.);
+            ui.add_space(6.);
             self.tabs[self.active].navigate(ui);
+            ui.add_space(3.);
+        });
+        TopBottomPanel::top("actions").frame(egui::Frame::new().fill(SURFACE).inner_margin(7)).show(ctx,|ui|{
+            self.toolbar(ui);
+            if !self.message.is_empty(){
+                ui.horizontal_wrapped(|ui|{
+                    if ui.button("Dismiss").clicked(){self.message.clear();}
+                    ui.colored_label(RED,&self.message);
+                });
+            }
         });
         SidePanel::left("places").default_width(195.).width_range(160. ..=290.).frame(egui::Frame::new().fill(SIDEBAR).inner_margin(9)).show(ctx,|ui|{
             let tab=&mut self.tabs[self.active];
             if place(ui,"Home","\u{e80f}",tab.home()){tab.go(PathBuf::new());}
             ScrollArea::vertical().max_height((ui.available_height()-48.).max(100.)).auto_shrink([false,false]).show(ui,|ui|{
-                ui.add_space(14.);ui.weak("   Pinned");ui.add_space(4.);
+                ui.add_space(9.);ui.separator();ui.add_space(5.);
                 for p in &self.places{
                     if place(ui,&p.name,p.icon,tab.path==p.path){tab.go(p.path.clone());}
                 }
-                ui.add_space(14.);ui.weak("   Drives");ui.add_space(4.);
+                let mut unpin=None;
+                for (i,path) in self.pins.iter().enumerate(){
+                    ui.horizontal(|ui|{
+                        let width=(ui.available_width()-36.).max(65.);
+                        ui.allocate_ui_with_layout(vec2(width,31.),Layout::top_down(Align::Min),|ui|{
+                            if place(ui,&title(path),"\u{e8b7}",tab.path==*path){tab.go(path.clone());}
+                        });
+                        if tool(ui,"\u{e77a}","Unpin from Quick access",false,true){unpin=Some(i);}
+                    });
+                }
+                if let Some(i)=unpin{
+                    self.pins.remove(i);
+                    if let Err(e)=walk::save_pins(&self.pins){self.message=e;}
+                }
+                ui.add_space(12.);ui.separator();ui.add_space(8.);
+                ui.label(RichText::new("   \u{e7f4}    This PC").color(INK));
+                ui.add_space(5.);
                 for d in &self.drives{
-                    if place(ui,&format!("Drive  {}",d.path.display()),"\u{eda2}",tab.path==d.path){tab.go(d.path.clone());}
+                    if place(ui,&format!("Drive ({})",d.path.display().to_string().trim_end_matches('\\')),"\u{eda2}",tab.path==d.path){tab.go(d.path.clone());}
                     let (r,_)=ui.allocate_exact_size(vec2(ui.available_width(),5.),Sense::hover());
                     meter(ui,Rect::from_min_max(r.min+vec2(38.,0.),r.max-vec2(9.,2.)),d);
                 }
@@ -434,15 +623,6 @@ impl eframe::App for Files {
             ui.separator();
             if place(ui,"Recycle Bin","\u{e74d}",false){
                 if let Err(e)=win::open(std::ffi::OsStr::new("shell:RecycleBinFolder")){self.message=e;}
-            }
-        });
-        TopBottomPanel::top("actions").frame(egui::Frame::new().fill(SURFACE).inner_margin(6)).show(ctx,|ui|{
-            self.toolbar(ui);
-            if !self.message.is_empty(){
-                ui.horizontal_wrapped(|ui|{
-                    if ui.button("Dismiss").clicked(){self.message.clear();}
-                    ui.colored_label(RED,&self.message);
-                });
             }
         });
         if self.other.is_none()&&self.preview&&!self.tabs[self.active].home(){

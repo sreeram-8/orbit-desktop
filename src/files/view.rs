@@ -1,17 +1,17 @@
 use super::*;
 
-pub const SURFACE:Color32=Color32::from_rgb(21,24,30);
-pub const SIDEBAR:Color32=Color32::from_rgb(25,29,36);
-pub const TILE:Color32=Color32::from_rgb(34,39,48);
-pub const EDGE:Color32=Color32::from_rgb(49,55,65);
-pub const ACCENT:Color32=Color32::from_rgb(100,201,255);
-pub const SELECT:Color32=Color32::from_rgb(35,61,80);
-pub const INK:Color32=Color32::from_rgb(230,234,240);
+pub const SURFACE:Color32=Color32::from_rgb(25,25,25);
+pub const SIDEBAR:Color32=Color32::from_rgb(32,32,32);
+pub const TILE:Color32=Color32::from_rgb(45,45,45);
+pub const EDGE:Color32=Color32::from_rgb(62,62,62);
+pub const ACCENT:Color32=Color32::from_rgb(96,205,255);
+pub const SELECT:Color32=Color32::from_rgb(49,69,84);
+pub const INK:Color32=Color32::from_rgb(242,242,242);
 
 pub fn setup(ctx:&Context){
     let mut fonts=FontDefinitions::default();
     let root=PathBuf::from(env::var_os("WINDIR").unwrap_or_else(||"C:\\Windows".into())).join("Fonts");
-    for (name,file) in [("Interface","segoeui.ttf"),("Symbols","segmdl2.ttf")] {
+    for (name,file) in [("Interface","segoeui.ttf"),("Fluent","SegoeIcons.ttf"),("Symbols","segmdl2.ttf")] {
         if let Ok(data)=fs::read(root.join(file)) {
             fonts.font_data.insert(name.into(),FontData::from_owned(data).into());
             let list=fonts.families.get_mut(&FontFamily::Proportional).unwrap();
@@ -21,7 +21,12 @@ pub fn setup(ctx:&Context){
     ctx.set_fonts(fonts);
     ctx.style_mut(|s|{
         s.visuals.panel_fill=SURFACE;
-        s.visuals.extreme_bg_color=SURFACE;
+        s.visuals.extreme_bg_color=TILE;
+        s.visuals.override_text_color=Some(INK);
+        s.visuals.faint_bg_color=SIDEBAR;
+        s.visuals.window_fill=SIDEBAR;
+        s.visuals.widgets.hovered.weak_bg_fill=EDGE;
+        s.visuals.widgets.inactive.bg_fill=TILE;
         s.visuals.selection.bg_fill=SELECT;
         s.visuals.widgets.noninteractive.bg_stroke=Stroke::new(1.,EDGE);
         s.visuals.widgets.inactive.weak_bg_fill=TILE;
@@ -51,7 +56,7 @@ pub fn title(path:&Path)->String{
 }
 pub fn place(ui:&mut Ui,name:&str,icon:&str,active:bool)->bool{
     let (r,res)=ui.allocate_exact_size(vec2(ui.available_width(),31.),Sense::click());
-    if active||res.hovered(){ui.painter().rect_filled(r,7,if active{SELECT}else{TILE});}
+    if active||res.hovered(){ui.painter().rect_filled(r,4,if active{EDGE}else{TILE});}
     if active{ui.painter().rect_filled(Rect::from_center_size(r.left_center()+vec2(1.,0.),vec2(3.,16.)),2,ACCENT);}
     glyph(ui,r.left_center()+vec2(20.,0.),icon,15.,ACCENT);
     text(ui,r.left_center()+vec2(38.,0.),name,14.,INK,r.width()-41.);
@@ -63,35 +68,63 @@ pub fn meter(ui:&Ui,r:Rect,d:&Drive){
     ui.painter().rect_filled(r,3,EDGE);
     ui.painter().rect_filled(Rect::from_min_size(r.min,vec2(r.width()*pct,r.height())),3,if pct>0.9{RED}else{ACCENT});
 }
-pub fn home(ui:&mut Ui,places:&[Place],drives:&[Drive])->Option<PathBuf>{
+pub type Icons=std::collections::HashMap<String,Option<TextureHandle>>;
+
+pub fn shell(ui:&Ui,cache:&mut Icons,key:&str,real:Option<&Path>,at:Pos2,size:f32){
+    if cache.len()>512 {cache.clear();}
+    let entry=cache.entry(key.into()).or_insert_with(|| match real{
+        Some(path)=>crate::icon::load(ui.ctx(),path),
+        None=>crate::icon::by_type(ui.ctx(),key),
+    });
+    if let Some(tex)=entry {
+        ui.painter().image(tex.id(),Rect::from_center_size(at,Vec2::splat(size)),
+            Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),Color32::WHITE);
+    }else{icon(ui,at,key);}
+}
+
+pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],icons:&mut Icons)->Option<PathBuf>{
     let mut go=None;
     ScrollArea::vertical().show(ui,|ui|{
-        egui::Frame::new().inner_margin(18).show(ui,|ui|{
-            ui.label(RichText::new("Quick access").size(18.).strong());
-            ui.add_space(10.);
-            let cols=((ui.available_width()/147.) as usize).clamp(1,5);
-            let width=(ui.available_width()-10.*(cols-1) as f32)/cols as f32;
-            ui.spacing_mut().item_spacing=vec2(10.,10.);
-            for row in places.chunks(cols){
+        egui::Frame::new().inner_margin(12).show(ui,|ui|{
+            let section=|ui:&mut Ui,name:&str|{
                 ui.horizontal(|ui|{
-                    for place in row {
-                        let (r,res)=ui.allocate_exact_size(vec2(width,85.),Sense::click());
-                        ui.painter().rect_filled(r,10,if res.hovered(){SELECT}else{TILE});
-                        glyph(ui,r.min+vec2(26.,25.),place.icon,23.,ACCENT);
-                        text(ui,r.min+vec2(15.,61.),&place.name,14.,INK,width-22.);
-                        if res.on_hover_text(place.path.display().to_string()).clicked(){go=Some(place.path.clone());}
+                    ui.label(RichText::new("\u{e70d}").size(11.));
+                    ui.label(RichText::new(name).size(15.).strong());
+                });
+                ui.add_space(5.);
+            };
+            section(ui,"Quick access");
+            let cols=((ui.available_width()/200.) as usize).clamp(1,5);
+            let width=(ui.available_width()-6.*(cols-1) as f32)/cols as f32;
+            ui.spacing_mut().item_spacing=vec2(6.,5.);
+            let all:Vec<_>=places.iter().map(|p|(p.name.clone(),&p.path,true))
+                .chain(pins.iter().map(|p|(title(p),p,false))).collect();
+            for row in all.chunks(cols){
+                ui.horizontal(|ui|{
+                    for (name,path,special) in row {
+                        let (r,res)=ui.allocate_exact_size(vec2(width,63.),Sense::click());
+                        if res.hovered(){ui.painter().rect_filled(r,4,TILE);}
+                        let at=r.left_center();
+                        if *special {
+                            shell(ui,icons,&format!("place:{name}"),Some(path),at+vec2(27.,0.),40.);
+                        }else{shell(ui,icons,"Folder",None,at+vec2(27.,0.),40.);}
+                        text(ui,at+vec2(56.,-9.),name,14.,INK,width-62.);
+                        let location=path.parent().map(title).unwrap_or_default();
+                        text(ui,at+vec2(56.,10.),&location,12.,MUTED,width-62.);
+                        if res.on_hover_text(path.display().to_string()).clicked(){go=Some(path.to_path_buf());}
                     }
                 });
             }
-            ui.add_space(13.);
-            ui.label(RichText::new("Drives").size(18.).strong());
+            ui.add_space(12.);ui.separator();ui.add_space(8.);
+            section(ui,"Devices and drives");
             for drive in drives {
-                let (r,res)=ui.allocate_exact_size(vec2(ui.available_width().min(370.),83.),Sense::click());
-                ui.painter().rect_filled(r,10,if res.hovered(){SELECT}else{TILE});
-                glyph(ui,r.min+vec2(27.,39.),"\u{eda2}",22.,DIM);
-                text(ui,r.min+vec2(52.,21.),&format!("Local drive  ({})",drive.path.display()),14.,INK,r.width()-60.);
-                meter(ui,Rect::from_min_size(r.min+vec2(52.,40.),vec2(r.width()-74.,5.)),drive);
-                if drive.total>0 {text(ui,r.min+vec2(52.,62.),&format!("{} free of {}",bytes(drive.free),bytes(drive.total)),12.,MUTED,r.width()-60.);}
+                let (r,res)=ui.allocate_exact_size(vec2(ui.available_width().min(342.),71.),Sense::click());
+                if res.hovered(){ui.painter().rect_filled(r,4,TILE);}
+                shell(ui,icons,&format!("drive:{}",drive.path.display()),Some(&drive.path),r.left_center()+vec2(27.,0.),40.);
+                let name=drive.path.display().to_string();
+                text(ui,r.min+vec2(56.,14.),&format!("Drive ({})",name.trim_end_matches('\\')),14.,INK,r.width()-60.);
+                meter(ui,Rect::from_min_size(r.min+vec2(56.,31.),vec2(r.width()-76.,9.)),drive);
+                if drive.total>0 {text(ui,r.min+vec2(56.,53.),&format!("{} free of {}",bytes(drive.free),bytes(drive.total)),13.,MUTED,r.width()-60.);}
                 if res.clicked(){go=Some(drive.path.clone());}
             }
         });

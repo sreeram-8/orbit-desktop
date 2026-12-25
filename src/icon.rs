@@ -6,12 +6,25 @@ use windows_sys::Win32::{
 };
 
 pub fn load(ctx: &Context, path: &Path) -> Option<TextureHandle> {
+    shell_icon(ctx, path, 0)
+}
+
+pub fn by_type(ctx: &Context, kind: &str) -> Option<TextureHandle> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY,FILE_ATTRIBUTE_NORMAL};
+    if kind=="Folder" { return shell_icon(ctx,Path::new("Folder"),FILE_ATTRIBUTE_DIRECTORY); }
+    let name=format!("item.{kind}");
+    shell_icon(ctx,Path::new(&name),FILE_ATTRIBUTE_NORMAL)
+}
+
+fn shell_icon(ctx: &Context, path: &Path, attributes:u32) -> Option<TextureHandle> {
     if path.as_os_str().is_empty() { return None; }
     let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     unsafe {
         let mut info: SHFILEINFOW = zeroed();
-        if SHGetFileInfoW(wide.as_ptr(), 0, &mut info, size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_LARGEICON) == 0 { return None; }
+        let mut flags=SHGFI_ICON | SHGFI_LARGEICON;
+        if attributes!=0 { flags |= windows_sys::Win32::UI::Shell::SHGFI_USEFILEATTRIBUTES; }
+        if SHGetFileInfoW(wide.as_ptr(), attributes, &mut info, size_of::<SHFILEINFOW>() as u32,
+            flags) == 0 { return None; }
         let icon = info.hIcon;
         let dc = CreateCompatibleDC(null_mut());
         if dc.is_null() { DestroyIcon(icon); return None; }
