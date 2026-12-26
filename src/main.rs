@@ -18,11 +18,7 @@ const MUTED: Color32 = Color32::from_rgb(158, 170, 189);
 const RED: Color32 = Color32::from_rgb(255, 142, 139);
 
 fn main() -> eframe::Result {
-    let mode = env::args_os().nth(1).unwrap_or_else(|| {
-        if env::current_exe().is_ok_and(|p| p.file_stem() == Some(std::ffi::OsStr::new("Orbit-Files"))) {
-            "files".into()
-        } else { Default::default() }
-    });
+    let mode = env::args_os().nth(1).unwrap_or_default();
     let dock = mode != "files" && mode != "tasks";
     let title = if dock { "Orbit Dock" } else if mode == "files" { "Orbit Files" } else { "Orbit Tasks" };
     let viewport = if dock {
@@ -30,7 +26,7 @@ fn main() -> eframe::Result {
             .with_decorations(false).with_transparent(true).with_taskbar(false)
             .with_always_on_top().with_resizable(false)
     } else if mode == "files" {
-        ViewportBuilder::default().with_inner_size([1210., 760.]).with_min_inner_size([820., 510.])
+        ViewportBuilder::default().with_transparent(true).with_inner_size([1210., 760.]).with_min_inner_size([820., 510.])
     } else {
         ViewportBuilder::default().with_inner_size([1060., 680.]).with_min_inner_size([780., 440.])
     };

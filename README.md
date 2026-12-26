@@ -1,4 +1,4 @@
-# Orbit Desktop · 0.3.1
+# Orbit Desktop · 0.3.2
 
 Orbit Files is an independent Rust file manager based on the 0.3.0 code. It uses Windows shell icons and an Explorer-style dark layout. It does not build, bundle or launch RustyFiles. Earlier 0.4.0 builds used RustyFiles and remain separate in Git history.
 
@@ -6,8 +6,16 @@ Orbit Files is an independent Rust file manager based on the 0.3.0 code. It uses
 
 Download an artifact from the [latest successful Windows build](https://github.com/sreeram-8/orbit-desktop/actions/workflows/windows.yml). These are unsigned previews. The hosted build compiles the app without testing the desktop UI.
 
-- **Portable** — double-click `Orbit-Files.exe` to open the file manager directly. This is a copy of the suite executable that selects Files by filename. Keep the name unchanged. The regular `orbit-desktop.exe` opens the dock.
+- **Portable** — extract the entire folder. There is one executable, `orbit-desktop.exe`. It opens the dock by default. The small `Orbit-Files.cmd` and `Orbit-Tasks.cmd` launchers open the same program with the argument `files` or `tasks`. You can also open Files from the yellow folder button on the dock.
 - **Setup** — adds Orbit Files, Dock and Tasks to the Start menu for your Windows account. Close older Orbit windows before upgrading. Remove from Settings → Apps → Installed apps. Orbit does not replace Explorer, change file associations or start at login.
+
+## Appearance and performance
+
+The gear or Ctrl+, opens Files settings. Liquid glass requests the desktop acrylic effect on supported Windows 11 systems, with a solid fallback and an adjustable tint. The result depends on Windows transparency preferences, graphics drivers and desktop composition. Settings can also reopen up to 24 tabs and a split view, show the preview panel, and enable thumbnails. Preferences live in %LOCALAPPDATA%\Orbit Desktop\files-settings.json. With multiple windows, the last one to save a change wins.
+
+Right-click an item to choose an ICO, PNG, JPEG, WebP or BMP. You can apply an icon to a single absolute path or a file extension. Choose a local image and keep it in place. Files stores the path only. A moved or renamed item needs a new assignment. Reset individual assignments in Settings. These are Orbit-only changes.
+
+Use View → Large icons for image thumbnails. Loading is limited to two jobs at a time and 256 cached images. Unsupported or oversized images use the Windows type icon. F5 clears the thumbnail cache. Sorting runs on workers and the filtered row list is reused between redraws. The hosted Windows tests compare the previous and current filtering algorithms on synthetic data, not end-to-end speed or competitor performance.
 
 ## Working in Files
 
@@ -18,6 +26,7 @@ Ctrl+F filters this folder as you type. Press Enter to search subfolders by name
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+T / Ctrl+W | New tab / close tab |
+| Ctrl+N | New Files window at this location |
 | Ctrl+Shift+T / Ctrl+Tab | Reopen a closed location / cycle tabs |
 | Middle-click a folder | Open in another tab |
 | Alt+Left / Right / Up | Back / forward / parent |
