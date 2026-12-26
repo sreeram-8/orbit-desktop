@@ -82,7 +82,7 @@ impl Files{
         let ctx=ui.ctx().clone();
         let max=ctx.input(|i|i.viewport().maximized.unwrap_or(false));
         if ctx.input(|i|i.key_pressed(Key::F5)){self.space.tree.clear();}
-        ui.menu_button("\u{e8a5}  \u{e70d}",|ui|{
+        ui.menu_button("\u{e8a1}  \u{e70d}",|ui|{
             ui.set_min_width(223.);
             ui.spacing_mut().item_spacing.y=6.;
             if ui.button("\u{e78b}    New window                 Ctrl+N").clicked(){
@@ -123,10 +123,9 @@ impl Files{
     pub fn controls(ui:&mut Ui){
         let ctx=ui.ctx().clone();
         let max=ctx.input(|i|i.viewport().maximized.unwrap_or(false));
-        let (r,res)=ui.allocate_exact_size(vec2((ui.available_width()-115.).max(8.),33.),Sense::click_and_drag());
+        let (_,res)=ui.allocate_exact_size(vec2((ui.available_width()-115.).max(8.),33.),Sense::click_and_drag());
         if res.drag_started(){ctx.send_viewport_cmd(ViewportCommand::StartDrag);}
         if res.double_clicked(){ctx.send_viewport_cmd(ViewportCommand::Maximized(!max));}
-        if r.width()>100.{glyph(ui,r.center(),"\u{e76e}",12.,MUTED);}
         if tool(ui,"\u{e921}","Minimize",false,true){ctx.send_viewport_cmd(ViewportCommand::Minimized(true));}
         if tool(ui,if max{"\u{e923}"}else{"\u{e922}"},if max{"Restore"}else{"Maximize"},false,true){ctx.send_viewport_cmd(ViewportCommand::Maximized(!max));}
         if tool(ui,"\u{e8bb}","Close window",false,true){ctx.send_viewport_cmd(ViewportCommand::Close);}

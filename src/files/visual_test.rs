@@ -16,9 +16,25 @@ fn files_preview(){
     app.extra.sample_bin();
     let mut atlas=HashMap::<TextureId,ColorImage>::new();
     fs::create_dir_all("previews").unwrap();
-    for name in ["bin","home","settings"]{
+    for name in ["bin","home","settings","properties","folder"]{
         if name=="home"{app.extra.page=None;}
         if name=="settings"{app.settings=true;}
+        if name=="properties"{
+            app.settings=false;
+            let dir=std::env::current_dir().unwrap().join("previews");
+            app.extra.props=Some(Properties::new(dir));
+        }
+        if name=="folder"{
+            app.extra.props=None;app.prefs.layout=Mode::Cards;
+            let tab=&mut app.tabs[0];
+            tab.path=PathBuf::from(r"C:\Sample\Documents");
+            for name in ["Design","Invoices","Projects","Research","Screenshots","Presentation.pdf","Readme.txt","Notes.md","Budget.xlsx","Portfolio.zip","First draft.docx","References.pdf"]{
+                let path=tab.path.join(name);
+                let kind=path.extension().map(|s|s.to_string_lossy().to_uppercase()).unwrap_or("Folder".into());
+                tab.entries.push(Entry{path,folded:name.to_lowercase(),name:name.into(),folder:kind=="Folder",kind,date:Some(std::time::SystemTime::now()),hidden:false,size:20836});
+            }
+            tab.filter();tab.selected.insert(2);
+        }
         for pass in 0..5{
             let output=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(1220.,780.))),..Default::default()},|ctx|app.paint(ctx));
             for (id,d) in output.textures_delta.set{

@@ -437,7 +437,13 @@ impl Files {
     }
     fn toolbar(&mut self,ui:&mut Ui){
         let narrow=ui.available_width()<885.;
-        if ui.available_width()<625.{ui.horizontal_wrapped(|ui|{for (label,action) in [("New folder",Action::New),("Copy",Action::Copy),("Paste",Action::Paste),("Properties",Action::Props)]{if ui.button(label).clicked(){self.handle(ui.ctx(),action);}}if ui.button("Split").clicked(){self.split();}if ui.button("Preview").clicked(){self.preview=!self.preview;}});return;}
+        if ui.available_width()<625.{
+            ScrollArea::horizontal().id_salt("compact actions").show(ui,|ui|{
+                ui.allocate_ui_with_layout(vec2(686.,34.),Layout::top_down(Align::Min),|ui|self.toolbar_full(ui,true));
+            });
+        }else{self.toolbar_full(ui,narrow);}
+    }
+    fn toolbar_full(&mut self,ui:&mut Ui,narrow:bool){
         let tab=&self.tabs[self.active];
         let mut dual=self.other.is_some();
         let mut sort=None;let mut filter=None;
@@ -742,15 +748,15 @@ impl Files{
             let tab=&mut self.tabs[self.active];
             let mut go=None;
             if place(ui,"Home","\u{e80f}",tab.home()&&self.extra.page.is_none(),None){go=Some(PathBuf::new());}
-            let h=(ui.available_height()-93.).max(70.);
+            let h=(ui.available_height()-104.).max(70.);
             ScrollArea::vertical().max_height(h).auto_shrink([false,false]).show(ui,|ui|{
                 if self.prefs.shelf{self.space.shelf_ui(ui,tab,&mut self.work,self.extra.page.is_none());}
                 if self.prefs.tree{
-                    CollapsingHeader::new("Folder tree").default_open(true).show(ui,|ui|{
+                    section(ui,"Folder tree",|ui|{
                         for drive in &self.drives{if let Some(p)=self.space.branch(ui,&drive.path,0){go=Some(p);}}
                     });
                 }
-                CollapsingHeader::new("Pinned").default_open(true).show(ui,|ui|{
+                section(ui,"Pinned",|ui|{
                     let mut seen=BTreeSet::new();
                     let mut remove=None;
                     for (path,own) in self.pins.iter().map(|p|(p,true)).chain(self.extra.locations.pins.iter().filter(|_|self.prefs.explorer).map(|p|(p,false))){
@@ -769,14 +775,15 @@ impl Files{
                         if place(ui,&p.name,p.icon,tab.path==p.path,Some((&p.path,&self.prefs,&mut self.thumbs,&mut self.icons))){go=Some(p.path.clone());}
                     }
                 });
-                CollapsingHeader::new("Drives").default_open(true).show(ui,|ui|{
+                section(ui,"Drives",|ui|{
                     for d in &self.drives{
                         if place(ui,&d.label,"\u{eda2}",tab.path==d.path,None){go=Some(d.path.clone());}
                         let (r,_)=ui.allocate_exact_size(vec2(ui.available_width(),5.),Sense::hover());
                         meter(ui,Rect::from_min_max(r.min+vec2(38.,0.),r.max-vec2(9.,2.)),d);
                     }
                 });
-                CollapsingHeader::new("Cloud and Linux").default_open(true).show(ui,|ui|{
+                if !self.extra.locations.linux.is_empty()||!self.extra.locations.cloud.is_empty()||self.places.iter().any(|p|p.name=="OneDrive"){
+                section(ui,"Cloud and Linux",|ui|{
                     let mut cloud=self.extra.locations.cloud.clone();
                     for p in &self.places{if p.name=="OneDrive"&&!cloud.contains(&p.path){cloud.push(p.path.clone());}}
                     for path in cloud{
@@ -787,10 +794,11 @@ impl Files{
                         if place(ui,&format!("WSL · {name}"),"\u{e756}",tab.path==path,None){go=Some(path);}
                     }
                 });
-                CollapsingHeader::new("Network").default_open(true).show(ui,|ui|{
+                }
+                section(ui,"Network",|ui|{
                     if place(ui,"Network","\u{e968}",self.extra.page==Some(8),None){self.extra.open(8);}
                 });
-                CollapsingHeader::new("Tags").default_open(true).show(ui,|ui|{
+                section(ui,"Tags",|ui|{
                     for (i,(label,c)) in TAGS.iter().enumerate(){
                         if ui.selectable_label(self.extra.page==Some(i),RichText::new(format!("\u{e8ec}    {label}")).color(*c)).clicked(){self.extra.open(i);}
                     }
@@ -822,7 +830,8 @@ impl Files{
                                 ui.painter().rect_filled(r,CornerRadius::same(8),if self.active==index{TILE}else{EDGE});
                             }
                             let center=r.left_center()+vec2(18.,0.);
-                            if t.home(){glyph(ui,center,"\u{e80f}",15.,ACCENT);}
+                            if self.active==index&&self.extra.page==Some(7){glyph(ui,center,"\u{e74d}",15.,ACCENT);}
+                            else if t.home(){glyph(ui,center,"\u{e80f}",15.,ACCENT);}
                             else{self.thumbs.item(ui,&self.prefs,&mut self.icons,&t.path,"Folder",center,18.);}
 
                             let tab_title=match self.extra.page.filter(|_|index==self.active){Some(7)=>"Recycle Bin".into(),Some(8)=>"Network".into(),Some(i)=>TAGS[i].0.into(),None=>title(&t.path)};
@@ -843,7 +852,18 @@ impl Files{
                 if let Some(i)=close{self.close(i);}
             });
             ui.add_space(6.);
-            if self.extra.page.is_none(){self.tabs[self.active].navigate(ui);}
+            if self.extra.page.is_none(){self.tabs[self.active].navigate(ui);}else{
+                ui.horizontal(|ui|{
+                    if tool(ui,"\u{e72b}","Back to folder",false,true){self.extra.page=None;}
+                    if let Some(i)=self.extra.page{
+                        let (r,_)=ui.allocate_exact_size(vec2(ui.available_width(),32.),Sense::hover());
+                        ui.painter().rect_filled(r,16,SURFACE);
+                        glyph(ui,r.left_center()+vec2(20.,0.),"\u{e80f}",14.,MUTED);
+                        glyph(ui,r.left_center()+vec2(43.,0.),"\u{e76c}",10.,MUTED);
+                        text(ui,r.left_center()+vec2(59.,0.),match i{7=>"Recycle Bin",8=>"Network",_=>TAGS[i].0},14.,INK,r.width()-72.);
+                    }
+                });
+            }
             ui.add_space(3.);
         });
         if !self.extra.hide_side{
@@ -890,34 +910,37 @@ impl Files{
                 let w=(ctx.screen_rect().width()-80.).clamp(460.,1050.);
                 let h=(ctx.screen_rect().height()-135.).clamp(235.,660.);
                 ui.set_width(w);
+                ui.add_space(8.);
                 let pages=["General","Appearance","Tabs","Files","Context menu","Keyboard and mouse","Search","Personalized icons","About"];
                 let terms=["preview shelf tree explorer quick access windows locations","glass transparency opacity accent background brightness colour","startup restore split session","extensions hidden thumbnails adaptive layout size","compression conversion zip","click keyboard shortcuts properties","subfolders delay filter","custom icons reset","version github"];
                 let q=self.extra.search.to_lowercase();
                 let hits:Vec<_>=(0..pages.len()).filter(|&i|format!("{} {}",pages[i],terms[i]).to_lowercase().contains(&q)).collect();
                 if !hits.contains(&self.extra.options){if let Some(i)=hits.first(){self.extra.options=*i;}}
                 ui.horizontal(|ui|{
-                    ui.heading("Settings");
+                    ui.add_space(7.);ui.label(RichText::new("Settings").size(21.).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                         if ui.button("Done").clicked(){self.settings=false;}
                     });
                 });
                 ui.separator();
-                let (r,_)=ui.allocate_exact_size(vec2(w,h-50.),Sense::hover());
+                ui.add_space(8.);
+                let (r,_)=ui.allocate_exact_size(vec2(w,h-68.),Sense::hover());
                 let mut nav=ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(r.min,pos2(r.left()+182.,r.bottom()))).layout(Layout::top_down(Align::Min)));
                 nav.add(TextEdit::singleline(&mut self.extra.search).hint_text("Search settings").desired_width(166.));
                 nav.add_space(12.);
                 ScrollArea::vertical().id_salt("categories").show(&mut nav,|ui|{
                     for &i in &hits{
-                        if ui.add_sized([178.,33.],Button::new(pages[i]).fill(if self.extra.options==i{SELECT}else{SURFACE})).clicked(){self.extra.options=i;}
+                        let icon=["\u{e713}","\u{e790}","\u{e8a5}","\u{e8b7}","\u{e700}","\u{e765}","\u{e721}","\u{eb9f}","\u{e946}"][i];
+                        if place(ui,pages[i],icon,self.extra.options==i,None){self.extra.options=i;}
                     }
                 });
                 let mut content=ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(r.min+vec2(204.,0.),r.max)).layout(Layout::top_down(Align::Min)));
                 if hits.is_empty(){content.label("No matching settings");return;}
-                content.heading(pages[self.extra.options]);content.add_space(12.);
+                content.label(RichText::new(pages[self.extra.options]).size(20.).strong());content.add_space(12.);
                 ScrollArea::vertical().auto_shrink([false,false]).id_salt(("options",self.extra.options)).show(&mut content,|ui|{
-                    egui::Frame::new().fill(TILE).corner_radius(10).inner_margin(16).show(ui,|ui|{
+                    egui::Frame::new().fill(SIDEBAR).corner_radius(10).inner_margin(6).show(ui,|ui|{
                         ui.set_width((w-256.).max(182.));
-                        ui.spacing_mut().item_spacing.y=14.;
+                        ui.spacing_mut().item_spacing.y=7.;
                         if self.prefs.panel(ui,self.glass_ok,&mut self.preview,self.extra.options){self.thumbs=Thumbs::default();}
                         if self.extra.options==0&&ui.button("Refresh Windows locations").clicked(){self.extra.loading=Some(worker(integrations::locations));}
                     });

@@ -76,6 +76,17 @@ pub fn place(ui:&mut Ui,name:&str,icon:&str,active:bool,folder:Option<(&PathBuf,
     text(ui,r.left_center()+vec2(38.,0.),name,14.,INK,r.width()-41.);
     res.clicked()
 }
+pub fn section(ui:&mut Ui,name:&str,body:impl FnOnce(&mut Ui)){
+    let id=ui.id().with(("sidebar section",name));
+    let mut expanded=ui.data(|d|d.get_temp::<bool>(id)).unwrap_or(true);
+    ui.add_space(6.);
+    let (r,res)=ui.allocate_exact_size(vec2(ui.available_width(),25.),Sense::click());
+    if res.clicked(){expanded=!expanded;ui.data_mut(|d|d.insert_temp(id,expanded));}
+    if res.hovered(){ui.painter().rect_filled(r,6,TILE);}
+    text(ui,r.left_center()+vec2(10.,0.),name,13.,Color32::from_gray(166),r.width()-40.);
+    glyph(ui,r.right_center()-vec2(14.,0.),if expanded{"\u{e70d}"}else{"\u{e76c}"},10.,MUTED);
+    if expanded{ui.push_id(id,body);}
+}
 pub fn meter(ui:&Ui,r:Rect,d:&Drive){
     if d.total==0{return;}
     let pct=1.-d.free as f32/d.total as f32;
@@ -101,21 +112,23 @@ pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],prefs:&mu
     ScrollArea::vertical().show(ui,|ui|{
         egui::Frame::new().inner_margin(12).show(ui,|ui|{
             let section=|ui:&mut Ui,name:&str|{
-                ui.horizontal(|ui|{
-                    ui.label(RichText::new("\u{e70d}").size(11.));
-                    ui.label(RichText::new(name).size(15.).strong());
-                });
-                ui.add_space(5.);
+                let id=ui.id().with(name);
+                let mut expanded=ui.data(|d|d.get_temp::<bool>(id)).unwrap_or(true);
+                let (r,res)=ui.allocate_exact_size(vec2(ui.available_width(),29.),Sense::click());
+                if res.clicked(){expanded=!expanded;ui.data_mut(|d|d.insert_temp(id,expanded));}
+                glyph(ui,r.left_center()+vec2(8.,0.),if expanded{"\u{e70d}"}else{"\u{e76c}"},11.,MUTED);
+                text(ui,r.left_center()+vec2(25.,0.),name,16.,INK,r.width()-32.);
+                expanded
             };
             ui.add_space(6.);
             ui.label(RichText::new("Home").size(26.).strong());
             ui.add_space(14.);
-            section(ui,"Quick access");
+            if section(ui,"Quick access"){
             let cols=((ui.available_width()/224.) as usize).clamp(1,5);
             let width=(ui.available_width()-10.*(cols-1) as f32)/cols as f32;
             ui.spacing_mut().item_spacing=vec2(10.,10.);
-            let all:Vec<_>=places.iter().map(|p|(p.name.clone(),&p.path,true))
-                .chain(pins.iter().map(|p|(title(p),p,false))).collect();
+            let all:Vec<_>=pins.iter().map(|p|(title(p),p,false))
+                .chain(places.iter().map(|p|(p.name.clone(),&p.path,true))).collect();
             for row in all.chunks(cols){
                 ui.horizontal(|ui|{
                     for (name,path,special) in row {
@@ -141,7 +154,8 @@ pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],prefs:&mu
                 });
             }
             ui.add_space(12.);ui.separator();ui.add_space(8.);
-            section(ui,"Devices and drives");
+            }
+            if section(ui,"Devices and drives"){
             ui.horizontal_wrapped(|ui|{for drive in drives {
                 let (r,res)=ui.allocate_exact_size(vec2(316.,84.),Sense::click());
                 ui.painter().rect_filled(r,11,if res.hovered(){EDGE}else{Color32::from_gray(42)});
@@ -152,6 +166,7 @@ pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],prefs:&mu
                 if drive.total>0 {text(ui,r.min+vec2(56.,62.),&format!("{} free of {}",bytes(drive.free),bytes(drive.total)),13.,MUTED,r.width()-60.);}
                 if res.clicked(){go=Some(drive.path.clone());}
             }});
+            }
         });
     });
     go

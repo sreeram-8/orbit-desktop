@@ -8,7 +8,7 @@ pub struct BinView{
     icons:Icons,restore:bool,
 }
 impl BinView{
-    pub fn reset(&mut self){self.key=None;self.anchor=None;self.selected.clear();}
+    pub fn reset(&mut self){self.key=None;self.restore=false;self.anchor=None;self.selected.clear();}
     fn arrange(&mut self,items:&[Deleted]){
         let key=(self.query.trim().to_lowercase(),self.column,self.reverse,items.len());
         if self.key.as_ref()==Some(&key){return;}
@@ -24,12 +24,11 @@ impl BinView{
         self.selected.clear();self.anchor=None;self.key=Some(key);
     }
     pub fn show(&mut self,ui:&mut Ui,items:&[Deleted],job:&mut Option<Job<Vec<Deleted>>>)->bool{
-        let mut back=false;
+        let back=false;
         let busy=job.is_some();
         let wide=ui.available_width()>650.;
         ui.add_space(5.);
         ui.horizontal(|ui|{
-            if tool(ui,"\u{e72b}","Return to folder",false,true){back=true;}
             ui.add_space(5.);
             ui.label(RichText::new("\u{e74d}").size(22.).color(ACCENT));
             ui.add_space(4.);
@@ -126,5 +125,21 @@ impl BinView{
             if dialog.should_close(){self.restore=false;}
         }
         back
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn sort_and_filter_drop_hidden_selection(){
+        let items:Vec<_>=["three.txt","one.txt","two.txt"].iter().enumerate().map(|(i,name)|Deleted{
+            name:name.to_string(),folder:false,timestamp:i as i64,bytes:10-i as u64,origin:"Downloads".into(),
+            size:String::new(),date:String::new(),id:name.to_string().into()
+        }).collect();
+        let mut bin=BinView::default();
+        bin.arrange(&items);assert_eq!(bin.order,[2,1,0]);
+        bin.column=1;bin.arrange(&items);assert_eq!(bin.order,[1,0,2]);
+        bin.selected.insert(0);bin.arrange(&items);assert!(bin.selected.contains(&0));
+        bin.query="TWO".into();bin.arrange(&items);assert_eq!(bin.order,[2]);assert!(bin.selected.is_empty());
     }
 }

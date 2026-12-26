@@ -26,6 +26,24 @@ impl Default for Preferences {
             folders:Vec::new(),active:0,split:None,custom:BTreeMap::new(),types:BTreeMap::new()}
     }
 }
+fn switch(ui:&mut Ui,icon:&str,title:&str,note:&str,value:&mut bool){
+    let width=ui.available_width();
+    let h=if width<470.{82.}else{65.};
+    let (r,res)=ui.allocate_exact_size(vec2(width,h),Sense::click());
+    if res.clicked(){*value=!*value;}
+    let painter=ui.painter();
+    painter.rect_filled(r,9,if res.hovered(){Color32::from_gray(57)}else{TILE});
+    painter.rect_stroke(r,9,Stroke::new(1.0_f32,Color32::from_gray(58)),StrokeKind::Inside);
+    glyph(ui,r.left_center()+vec2(25.,0.),icon,17.,INK);
+    let origin=r.left_center()+vec2(51.,0.);
+    text(ui,origin-vec2(0.,11.),title,14.5,INK,width-128.);
+    text(ui,origin+vec2(0.,11.),note,12.5,MUTED,width-128.);
+    let center=r.right_center()-vec2(39.,0.);
+    painter.rect_filled(Rect::from_center_size(center,vec2(38.,20.)),10,if *value{ui.visuals().hyperlink_color}else{Color32::from_gray(104)});
+    painter.circle_filled(center+vec2(if *value{9.}else{-9.},0.),7.,if *value{SURFACE}else{INK});
+    res.on_hover_text(note);
+}
+
 impl Preferences{
     fn path()->Option<PathBuf>{
         env::var_os("LOCALAPPDATA").map(|root|PathBuf::from(root).join("Orbit Desktop").join("files-settings.json"))
@@ -60,9 +78,11 @@ impl Preferences{
         let mut reset=false;
         match page{
         0=>{
-            ui.checkbox(&mut self.explorer,"Include Explorer Quick access folders");
-            ui.checkbox(preview,"Show preview pane");
-            ui.checkbox(&mut self.bottom,"Place preview at the bottom");ui.checkbox(&mut self.tree,"Folder tree");ui.checkbox(&mut self.shelf,"Show transfer shelf");
+            switch(ui,"\u{e718}","Explorer pins","Include folders pinned in Windows Quick access.",&mut self.explorer);
+            switch(ui,"\u{e8a1}","Preview pane","See a selected file without opening it.",preview);
+            switch(ui,"\u{e74b}","Preview below files","Move the preview from the right side to the bottom.",&mut self.bottom);
+            switch(ui,"\u{e8b7}","Folder tree","Expand nested folders in the sidebar.",&mut self.tree);
+            switch(ui,"\u{e7b8}","Shelf","Collect items across folders with Ctrl+Shift+A.",&mut self.shelf);
         }
         1=>{
         ui.label("Accent colour");
@@ -72,8 +92,7 @@ impl Preferences{
             }
         });
         ui.add(Slider::new(&mut self.dark,12..=48).text("Background brightness"));
-        ui.checkbox(&mut self.glass,"Liquid glass");
-        ui.weak("Use the Windows acrylic backdrop behind the Explorer layout.");
+        switch(ui,"\u{e790}","Liquid glass","Use the Windows acrylic backdrop where available.",&mut self.glass);
         if self.glass{
             if !available{ui.colored_label(MUTED,"Acrylic unavailable. Using solid panels.");}
             ui.horizontal(|ui|{
@@ -83,14 +102,16 @@ impl Preferences{
             });
         }
         }
-        2=>{ui.checkbox(&mut self.restore,"Reopen tabs and split view at launch");ui.weak("Tab paths are saved locally when enabled.");}
+        2=>{switch(ui,"\u{e8a5}","Restore previous session","Save open folder paths and split panes on this PC.",&mut self.restore);}
         3=>{
-            ui.checkbox(&mut self.hidden,"Hidden items");ui.checkbox(&mut self.extensions,"File extensions");
-            ui.checkbox(&mut self.thumbnails,"Image thumbnails");ui.checkbox(&mut self.adaptive,"Adapt layout to narrow panes");
+            switch(ui,"\u{ed1a}","Hidden items","Show files and folders marked as hidden.",&mut self.hidden);
+            switch(ui,"\u{e8a5}","File extensions","Include the extension in each file name.",&mut self.extensions);
+            switch(ui,"\u{eb9f}","Image thumbnails","Preview supported images in larger views.",&mut self.thumbnails);
+            switch(ui,"\u{e80a}","Adaptive layout","Switch to a list when the pane is narrow.",&mut self.adaptive);
             ui.add(Slider::new(&mut self.size,1..=5).text("Item size"));
         }
-        4=>{ui.checkbox(&mut self.extended,"Show compression and image conversion actions");}
-        5=>{ui.checkbox(&mut self.single,"Open items with a single click");ui.label("Ctrl+T   New tab\nCtrl+F   Search\nF6   Split view\nAlt+Enter   Properties\nCtrl+Shift+C   Copy path");}
+        4=>{switch(ui,"\u{e712}","Media and archive tools","Show ZIP and image conversion on right-click.",&mut self.extended);}
+        5=>{switch(ui,"\u{e962}","Single-click opening","Open files and folders with one click.",&mut self.single);ui.label("Ctrl+T   New tab\nCtrl+F   Search\nF6   Split view\nAlt+Enter   Properties\nCtrl+Shift+C   Copy path");}
         6=>{ui.add(Slider::new(&mut self.delay,150..=1200).text("Search delay (ms)"));ui.weak("Press Enter to include subfolders. Combine ext:jpg,png with words or -exclusions.");}
         7=>{
         ui.weak("Right-click a file or folder to choose an image for it. A custom item icon takes priority over its file type. Keep the chosen image at its original path.");
