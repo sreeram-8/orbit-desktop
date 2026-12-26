@@ -55,6 +55,9 @@ impl Thumbs {
         self.item(ui,prefs,icons,&e.path,&e.kind,at,size)
     }
     pub fn item(&mut self,ui:&Ui,prefs:&Preferences,icons:&mut Icons,file:&PathBuf,kind:&str,at:Pos2,size:f32){
+        if workspace::remote(file)&&!prefs.custom.contains_key(file)&&!prefs.types.contains_key(kind){
+            shell(ui,icons,kind,None,at,size);return;
+        }
         let source=prefs.custom.get(file).or_else(||prefs.types.get(kind)).or_else(||{
             (prefs.thumbnails && size>32. && matches!(kind,"PNG"|"JPG"|"JPEG"|"WEBP"|"ICO"|"GIF"|"BMP")).then_some(file)
         });
@@ -63,8 +66,7 @@ impl Thumbs {
                 if let Some(tex)=value{
                     let dims=tex.size_vec2();
                     let display=dims*(size/dims.x.max(dims.y));
-                    ui.painter().image(tex.id(),Rect::from_center_size(at,display),
-                        Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),Color32::WHITE);
+                    egui::Image::new(tex).corner_radius((size*0.14).min(18.) as u8).paint_at(ui,Rect::from_center_size(at,display));
                     return;
                 }
             }else if self.inflight.len()<2&&!self.inflight.iter().any(|(p,_)|p==path){
@@ -76,8 +78,7 @@ impl Thumbs {
         if matches!(kind,"Folder"|"LNK"|"EXE"|"ICO"|"URL"|"HTML"|"HTM"){
             if let Some(value)=self.native.get(file){
                 if let Some(tex)=value{
-                    ui.painter().image(tex.id(),Rect::from_center_size(at,Vec2::splat(size)),
-                        Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),Color32::WHITE);
+                    egui::Image::new(tex).corner_radius((size*0.14).min(18.) as u8).paint_at(ui,Rect::from_center_size(at,Vec2::splat(size)));
                     return;
                 }
             }else if self.shell_jobs.len()<4&&!self.shell_jobs.iter().any(|(p,_)|p==file){

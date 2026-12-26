@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Serialize,Deserialize,Clone,PartialEq)]
 #[serde(default)]
 pub struct Preferences {
-    pub tags:BTreeMap<PathBuf,usize>,pub explorer:bool,pub extended:bool,pub dark:u8,pub accent:usize,pub delay:u64,pub single:bool,
+    pub shelf_version:u8,pub tree:bool,pub bottom:bool,pub tags:BTreeMap<PathBuf,usize>,pub explorer:bool,pub extended:bool,pub dark:u8,pub accent:usize,pub delay:u64,pub single:bool,
     pub layout:Mode, pub size:u8, pub hidden:bool, pub extensions:bool, pub adaptive:bool, pub shelf:bool,
     pub glass:bool,
     pub opacity:u8,
@@ -22,7 +22,7 @@ pub struct Preferences {
 
 impl Default for Preferences {
     fn default()->Self{
-        Self{tags:BTreeMap::new(),explorer:true,extended:true,dark:25,accent:4,delay:320,single:false,layout:Mode::Details,size:2,hidden:false,extensions:true,adaptive:false,shelf:false,glass:false,opacity:192,preview:false,thumbnails:true,restore:false,
+        Self{shelf_version:0,bottom:false,tree:false,tags:BTreeMap::new(),explorer:true,extended:true,dark:25,accent:4,delay:320,single:false,layout:Mode::Details,size:2,hidden:false,extensions:true,adaptive:false,shelf:true,glass:false,opacity:192,preview:false,thumbnails:true,restore:false,
             folders:Vec::new(),active:0,split:None,custom:BTreeMap::new(),types:BTreeMap::new()}
     }
 }
@@ -31,7 +31,9 @@ impl Preferences{
         env::var_os("LOCALAPPDATA").map(|root|PathBuf::from(root).join("Orbit Desktop").join("files-settings.json"))
     }
     pub fn load()->Self{
-        Self::path().and_then(|p|fs::read(p).ok()).and_then(|s|serde_json::from_slice(&s).ok()).unwrap_or_default()
+        let mut prefs:Self=Self::path().and_then(|p|fs::read(p).ok()).and_then(|s|serde_json::from_slice(&s).ok()).unwrap_or_default();
+        if prefs.shelf_version==0{prefs.shelf=true;prefs.shelf_version=1;let _=prefs.save();}
+        prefs
     }
     pub fn save(&self)->Result<(),String>{
         let path=Self::path().ok_or("No local application data directory")?;
@@ -60,7 +62,7 @@ impl Preferences{
         0=>{
             ui.checkbox(&mut self.explorer,"Include Explorer Quick access folders");
             ui.checkbox(preview,"Show preview pane");
-            ui.checkbox(&mut self.shelf,"Show transfer shelf");
+            ui.checkbox(&mut self.bottom,"Place preview at the bottom");ui.checkbox(&mut self.tree,"Folder tree");ui.checkbox(&mut self.shelf,"Show transfer shelf");
         }
         1=>{
         ui.label("Accent colour");

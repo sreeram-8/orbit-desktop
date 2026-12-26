@@ -7,7 +7,7 @@ pub const TAGS:[(&str,Color32);7]=[
 #[derive(Default)]
 pub struct Extras{
     pub locations:Locations,pub loading:Option<Job<Locations>>,
-    pub bin:Option<Job<Vec<Deleted>>>,deleted:Vec<Deleted>,pub page:Option<usize>,
+    pub bin:Option<Job<Vec<Deleted>>>,deleted:Vec<Deleted>,pub page:Option<usize>,sort:usize,reverse:bool,
     filter:String,network:String,pub options:usize,pub search:String,
     pub props:Option<Properties>,pub hide_side:bool,
 }
@@ -37,19 +37,35 @@ impl Extras{
                 if ui.button("Refresh").clicked()||ui.input(|i|i.key_pressed(Key::F5)){self.open(7);}
                 ui.weak(format!("{} deleted items",self.deleted.len()));
             });
-            let rows:Vec<_>=self.deleted.iter().filter(|r|r.name.to_lowercase().contains(&q)).collect();
-            ScrollArea::vertical().show_rows(ui,49.,rows.len(),|ui,range|{
+            let mut rows:Vec<_>=self.deleted.iter().filter(|r|r.name.to_lowercase().contains(&q)||r.origin.to_lowercase().contains(&q)).collect();
+            if self.sort>0{rows.sort_by_cached_key(|r|if self.sort==1{r.name.to_lowercase()}else{r.origin.to_lowercase()});}
+            if self.reverse{rows.reverse();}
+            let width=ui.available_width()-18.;
+            let date=if width>640.{160.}else{0.};
+            let size=if width>750.{82.}else{0.};
+            let name=(width-date-size-94.)*0.51;
+            let folder=width-date-size-name-94.;
+            let (head,_)=ui.allocate_exact_size(vec2(width,34.),Sense::hover());
+            ui.painter().rect_filled(head,6,TILE);
+            for (i,label,x,w) in [(1,"Name",0.,name),(2,"Original location",name,folder),(0,"Deleted",name+folder,date),(3,"Size",name+folder+date,size)]{
+                if w<=0.{continue;}
+                let rect=Rect::from_min_size(head.min+vec2(x,0.),vec2(w,34.));
+                text(ui,rect.left_center()+vec2(10.,0.),label,13.,if self.sort==i{ACCENT}else{MUTED},w-14.);
+                if i<3&&ui.interact(rect,ui.id().with(("sort",i)),Sense::click()).clicked(){self.reverse=self.sort==i&&!self.reverse;self.sort=i;}
+            }
+            if rows.is_empty(){ui.weak(if q.is_empty(){"Recycle Bin is empty"}else{"No matching items"});}
+            ScrollArea::vertical().auto_shrink([false,false]).show_rows(ui,43.,rows.len(),|ui,range|{
                 for i in range{
                     let row=rows[i];
-                    ui.horizontal(|ui|{
-                        if ui.add_enabled(self.bin.is_none(),Button::new("Restore")).clicked(){
-                            let id=row.id.clone();self.bin=Some(worker(move||recycle(Some(id))));
-                        }
-                        ui.vertical(|ui|{
-                            ui.strong(&row.name);
-                            ui.weak(format!("{}    ·    {}    {}",row.origin,row.date,row.size));
-                        });
-                    });
+                    let (r,res)=ui.allocate_exact_size(vec2(width,43.),Sense::hover());
+                    if res.hovered()||i%2==0{ui.painter().rect_filled(r,5,if res.hovered(){TILE}else{Color32::from_gray(34)});}
+                    for (s,x,w) in [(&row.name,0.,name),(&row.origin,name,folder),(&row.date,name+folder,date),(&row.size,name+folder+date,size)]{
+                        text(ui,r.left_center()+vec2(x+10.,0.),s,14.,if x==0.{INK}else{MUTED},w-16.);
+                    }
+                    res.on_hover_text(format!("{}\n{}\n{}   {}",row.name,row.origin,row.date,row.size));
+                    if ui.put(Rect::from_center_size(r.right_center()-vec2(46.,0.),vec2(78.,29.)),Button::new("Restore")).on_hover_text("Return to original folder").clicked()&&self.bin.is_none(){
+                        let id=row.id.clone();self.bin=Some(worker(move||recycle(Some(id))));
+                    }
                 }
             });
         }else if page==8{
@@ -162,7 +178,7 @@ impl Properties{
         if self.walk.is_some(){ctx.request_repaint_after(Duration::from_millis(120));}
         let mut close=false;let mut changed=false;
         let dialog=Modal::new(Id::new("properties")).show(ctx,|ui|{
-            ui.set_width(510.);
+            ui.set_width(550.);
             ui.heading(format!("{} — Properties",title(&self.path)));
             ui.add_space(10.);
             let Ok(meta)=self.path.metadata() else{ui.label("Item unavailable");close=ui.button("Close").clicked();return;};
@@ -178,8 +194,14 @@ impl Properties{
             ScrollArea::vertical().max_height((ctx.screen_rect().height()-255.).max(140.)).show(ui,|ui|{
                 if self.tab==0{
                     egui::Frame::new().fill(TILE).corner_radius(8).inner_margin(14).show(ui,|ui|{
-                        egui::Grid::new("metadata").spacing([36.,13.]).show(ui,|ui|{
-                            let mut row=|name:&str,value:String|{ui.weak(name);ui.add(Label::new(value).wrap());ui.end_row();};
+                        ui.set_width(500.);
+                            let mut row=|name:&str,value:String|{
+                                ui.horizontal(|ui|{
+                                    ui.allocate_ui_with_layout(vec2(127.,25.),Layout::left_to_right(Align::Center),|ui|{ui.weak(name);});
+                                    ui.add_sized([350.,25.],Label::new(value.as_str()).truncate().selectable(true)).on_hover_text(&value);
+                                });
+                                ui.separator();
+                            };
                             row("Type",if meta.is_dir(){"File folder".into()}else{self.path.extension().unwrap_or_default().to_string_lossy().to_uppercase()+" file"});
                             row("Location",self.path.parent().unwrap_or(&self.path).display().to_string());
                             let size=|n|format!("{}  ({n} bytes)",bytes(n));
@@ -191,17 +213,19 @@ impl Properties{
                             for (label,d) in [("Created",meta.created()),("Modified",meta.modified()),("Accessed",meta.accessed())]{
                                 if let Ok(t)=d{row(label,chrono::DateTime::<chrono::Local>::from(t).format("%d %b %Y   %I:%M %p").to_string());}
                             }
-                        });
                     });
                     ui.add_space(10.);ui.strong("Attributes");
                     ui.checkbox(&mut self.readonly,"Read-only");ui.checkbox(&mut self.hidden,"Hidden");
+                    if ui.button("Copy full location").clicked(){ctx.copy_text(self.path.display().to_string());}
                     if meta.is_dir(){ui.weak("Applies to this folder only. Contents are unchanged.");}
                 }else if self.tab==3{
                     if ui.button("Choose Orbit icon…").clicked()&&prefs.choose(&self.path,None){*thumbs=Thumbs::default();}
                     if ui.button("Restore Windows icon").clicked(){prefs.custom.remove(&self.path);}
                 }else{
                     ui.label("Use Windows Properties to review permissions and manage sharing.");
-                    if ui.button("Open Windows Properties").clicked(){if let Err(e)=native(&self.path,Some("properties")){self.error=e;}}
+                    if ui.button(if self.tab==1{"Manage access in Windows…"}else{"Manage folder sharing in Windows…"}).clicked(){
+                        if let Err(e)=native(&self.path,Some("properties")){self.error=e;}
+                    }
                     if self.tab==2&&ui.button("Copy path").clicked(){ctx.copy_text(self.path.display().to_string());}
                 }
             });

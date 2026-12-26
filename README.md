@@ -1,4 +1,4 @@
-# Orbit Desktop · 0.3.5
+# Orbit Desktop · 0.3.6
 
 Orbit Files is an independent Rust file manager based on the 0.3.0 code. It uses Windows shell icons and an Explorer-style dark layout. It does not build, bundle or launch RustyFiles. Earlier 0.4.0 builds used RustyFiles and remain separate in Git history.
 
@@ -29,7 +29,7 @@ ZIP creation rejects reparse points, including some cloud folders. Image convers
 
 ## Working in Files
 
-Home shows personal folders, Quick access pins and drive capacity. Right-click a folder to pin it. Pins persist in %LOCALAPPDATA%\Orbit Desktop\pins.txt. Quick access uses Windows folder icons and supports right-click icon overrides. View offers Details, List, Cards, Grid, Photos and compact Columns with five sizes. Adaptive layout uses List in narrow panes. Shelf shows the current Orbit copy or cut selection. Click a breadcrumb to navigate or press Ctrl+L to type an absolute folder path. Click a column to sort and click again to reverse. Double-click to open. Ctrl and Shift support multiple selection.
+Home shows personal folders, Quick access pins and drive capacity. Right-click a folder to pin it. Pins persist in %LOCALAPPDATA%\Orbit Desktop\pins.txt. Quick access uses Windows folder icons and supports right-click icon overrides. View offers Details, List, Cards, Grid, Photos and compact Columns with five sizes. Adaptive layout uses List in narrow panes. Drag items onto the sidebar Shelf or use Ctrl+Shift+A to collect them across folders. Choose Copy here or Move here at the destination. The shelf lasts for the current window. Tab actions offers the folder tree, compact overlay and split and preview directions. Ctrl+B toggles the sidebar. Click a breadcrumb to navigate or press Ctrl+L to type an absolute folder path. Click a column to sort and click again to reverse. Double-click to open. Ctrl and Shift support multiple selection.
 
 Ctrl+F filters this folder as you type. Press Enter to search subfolders by name, or click the magnifier. Combine words in any order with `ext:jpg,png`, `*.pdf`, `kind:folder`, `kind:file` or exclusions like `-draft`. Editing a recursive query restarts it after a short pause. Stop cancels the scan. Right-click a match to open its location in another tab. Recursive search stops at 10,000 matches. Recursive searches and folder-size scans skip inaccessible entries and reparse points, including junctions and some cloud files. Preview reports logical file lengths. Properties also estimates space on disk using Windows compressed sizes with a file-length fallback.
 

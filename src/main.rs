@@ -26,7 +26,7 @@ fn main() -> eframe::Result {
             .with_decorations(false).with_transparent(true).with_taskbar(false)
             .with_always_on_top().with_resizable(false)
     } else if mode == "files" {
-        ViewportBuilder::default().with_transparent(true).with_inner_size([1210., 760.]).with_min_inner_size([820., 510.])
+        ViewportBuilder::default().with_decorations(false).with_transparent(true).with_inner_size([1210., 760.]).with_min_inner_size([660., 480.])
     } else {
         ViewportBuilder::default().with_inner_size([1060., 680.]).with_min_inner_size([780., 440.])
     };

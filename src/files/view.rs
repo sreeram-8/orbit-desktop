@@ -95,19 +95,22 @@ pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],prefs:&mu
                 });
                 ui.add_space(5.);
             };
+            ui.add_space(6.);
+            ui.label(RichText::new("Home").size(26.).strong());
+            ui.add_space(14.);
             section(ui,"Quick access");
-            let cols=((ui.available_width()/200.) as usize).clamp(1,5);
-            let width=(ui.available_width()-6.*(cols-1) as f32)/cols as f32;
-            ui.spacing_mut().item_spacing=vec2(6.,5.);
+            let cols=((ui.available_width()/224.) as usize).clamp(1,5);
+            let width=(ui.available_width()-10.*(cols-1) as f32)/cols as f32;
+            ui.spacing_mut().item_spacing=vec2(10.,10.);
             let all:Vec<_>=places.iter().map(|p|(p.name.clone(),&p.path,true))
                 .chain(pins.iter().map(|p|(title(p),p,false))).collect();
             for row in all.chunks(cols){
                 ui.horizontal(|ui|{
                     for (name,path,special) in row {
-                        let (r,res)=ui.allocate_exact_size(vec2(width,63.),Sense::click());
-                        if res.hovered(){ui.painter().rect_filled(r,4,TILE);}
+                        let (r,res)=ui.allocate_exact_size(vec2(width,78.),Sense::click());
+                        ui.painter().rect_filled(r,11,if res.hovered(){EDGE}else{Color32::from_gray(42)});
                         let at=r.left_center();
-                        thumbs.item(ui,prefs,icons,path,"Folder",at+vec2(27.,0.),42.);
+                        thumbs.item(ui,prefs,icons,path,"Folder",at+vec2(33.,0.),44.);
                         if !*special{glyph(ui,r.right_center()-vec2(12.,-10.),"\u{e718}",11.,MUTED);}
                         res.context_menu(|ui|{
                             if ui.button("Choose icon…").clicked(){
@@ -118,25 +121,25 @@ pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],prefs:&mu
                                 prefs.custom.remove(*path);ui.close_menu();
                             }
                         });
-                        text(ui,at+vec2(56.,-9.),name,14.,INK,width-62.);
+                        text(ui,at+vec2(65.,-10.),name,14.,INK,width-83.);
                         let location=path.parent().map(title).unwrap_or_default();
-                        text(ui,at+vec2(56.,10.),&location,12.,MUTED,width-62.);
+                        text(ui,at+vec2(65.,11.),&location,12.,MUTED,width-83.);
                         if res.on_hover_text(path.display().to_string()).clicked(){go=Some(path.to_path_buf());}
                     }
                 });
             }
             ui.add_space(12.);ui.separator();ui.add_space(8.);
             section(ui,"Devices and drives");
-            for drive in drives {
-                let (r,res)=ui.allocate_exact_size(vec2(ui.available_width().min(342.),71.),Sense::click());
-                if res.hovered(){ui.painter().rect_filled(r,4,TILE);}
+            ui.horizontal_wrapped(|ui|{for drive in drives {
+                let (r,res)=ui.allocate_exact_size(vec2(316.,84.),Sense::click());
+                ui.painter().rect_filled(r,11,if res.hovered(){EDGE}else{Color32::from_gray(42)});
                 shell(ui,icons,&format!("drive:{}",drive.path.display()),Some(&drive.path),r.left_center()+vec2(27.,0.),40.);
-                let name=drive.path.display().to_string();
-                text(ui,r.min+vec2(56.,14.),&drive.label,14.,INK,r.width()-60.);
-                meter(ui,Rect::from_min_size(r.min+vec2(56.,31.),vec2(r.width()-76.,9.)),drive);
-                if drive.total>0 {text(ui,r.min+vec2(56.,53.),&format!("{} free of {}",bytes(drive.free),bytes(drive.total)),13.,MUTED,r.width()-60.);}
+
+                text(ui,r.min+vec2(56.,19.),&drive.label,14.,INK,r.width()-60.);
+                meter(ui,Rect::from_min_size(r.min+vec2(56.,38.),vec2(r.width()-76.,9.)),drive);
+                if drive.total>0 {text(ui,r.min+vec2(56.,62.),&format!("{} free of {}",bytes(drive.free),bytes(drive.total)),13.,MUTED,r.width()-60.);}
                 if res.clicked(){go=Some(drive.path.clone());}
-            }
+            }});
         });
     });
     go

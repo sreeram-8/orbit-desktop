@@ -33,11 +33,12 @@ impl Entry {
 }
 pub fn scan(path:PathBuf) -> Result<Vec<Entry>,String> {
     let mut list = Vec::new();
+    let remote=workspace::remote(&path);
     for item in fs::read_dir(path).map_err(|e|e.to_string())? {
         let item = item.map_err(|e|e.to_string())?;
         let path = item.path();
         let meta = item.metadata().ok();
-        let folder = meta.as_ref().is_some_and(|m|m.is_dir()) || (item.file_type().is_ok_and(|t|t.is_symlink()) && path.is_dir());
+        let folder = meta.as_ref().is_some_and(|m|m.is_dir()) || (!remote && item.file_type().is_ok_and(|t|t.is_symlink()) && path.is_dir());
         let kind = if folder { "Folder".to_string() } else {
             path.extension().map(|s|s.to_string_lossy().to_uppercase()).unwrap_or_else(||"File".into())
         };
