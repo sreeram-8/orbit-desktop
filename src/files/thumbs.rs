@@ -38,8 +38,11 @@ impl Thumbs {
         if !self.inflight.is_empty(){ctx.request_repaint_after(Duration::from_millis(35));}
     }
     pub fn draw(&mut self,ui:&Ui,prefs:&Preferences,icons:&mut Icons,e:&Entry,at:Pos2,size:f32){
-        let source=prefs.custom.get(&e.path).or_else(||prefs.types.get(&e.kind)).or_else(||{
-            (prefs.thumbnails && size>32. && matches!(e.kind.as_str(),"PNG"|"JPG"|"JPEG"|"WEBP"|"ICO"|"GIF"|"BMP")).then_some(&e.path)
+        self.item(ui,prefs,icons,&e.path,&e.kind,at,size)
+    }
+    pub fn item(&mut self,ui:&Ui,prefs:&Preferences,icons:&mut Icons,file:&PathBuf,kind:&str,at:Pos2,size:f32){
+        let source=prefs.custom.get(file).or_else(||prefs.types.get(kind)).or_else(||{
+            (prefs.thumbnails && size>32. && matches!(kind,"PNG"|"JPG"|"JPEG"|"WEBP"|"ICO"|"GIF"|"BMP")).then_some(file)
         });
         if let Some(path)=source{
             if let Some(value)=self.ready.get(path){
@@ -56,6 +59,8 @@ impl Thumbs {
                 ui.ctx().request_repaint_after(Duration::from_millis(35));
             }
         }
-        shell(ui,icons,&e.kind,None,at,size);
+        if matches!(kind,"Folder"|"LNK"|"EXE"|"ICO"){
+            shell(ui,icons,&format!("path:{}",file.display()),Some(file),at,size);
+        }else{shell(ui,icons,kind,None,at,size);}
     }
 }

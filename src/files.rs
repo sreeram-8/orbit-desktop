@@ -11,6 +11,9 @@ mod view;
 use data::*;
 use view::*;
 
+#[derive(Clone,Copy,PartialEq,Eq,Hash,serde::Serialize,serde::Deserialize)]
+pub enum Mode{Details,List,Cards,Grid,Photos,Columns}
+
 struct Place {name:String,icon:&'static str,path:PathBuf}
 
 #[derive(Default)]
@@ -18,7 +21,7 @@ struct Tab {
     path:PathBuf, back:Vec<PathBuf>, forward:Vec<PathBuf>,
     entries:Vec<Entry>, rows:Vec<usize>, scan:Option<Job<Vec<Entry>>>, error:String,
     selected:BTreeSet<usize>, anchor:Option<usize>, reveal:Option<usize>,
-    search:Option<Walk>, deep:bool, summary:String, grid:bool,
+    search:Option<Walk>, deep:bool, summary:String, hidden:bool, pending:Option<std::time::Instant>,
     query:String, sort:usize, reverse:bool, edit:Option<String>, generation:u64,
 }
 impl Tab {
@@ -33,7 +36,7 @@ impl Tab {
     }
     fn load(&mut self){
         self.generation+=1;
-        self.search=None; self.deep=false; self.summary.clear();self.reveal=None;
+        self.pending=None;self.search=None; self.deep=false; self.summary.clear();self.reveal=None;
         self.selected.clear();self.anchor=None;self.entries.clear();self.rows.clear();self.edit=None;
         self.error.clear();
         let dir=self.path.clone();
@@ -49,8 +52,8 @@ impl Tab {
         self.selected.clear();
         self.anchor=None;
         self.generation+=1;
-        self.deep=true;
-        self.search=Some(Walk::start(self.path.clone(),Some(self.query.trim().to_lowercase())));
+        self.pending=None;self.deep=true;
+        self.search=Some(Walk::start(self.path.clone(),Some((self.query.trim().to_lowercase(),self.hidden))));
     }
     fn order(&mut self){
         let (sort,reverse)=(self.sort,self.reverse);
@@ -63,6 +66,7 @@ impl Tab {
     fn filter(&mut self){
         let q=self.query.trim().to_lowercase();
         self.rows=matching(&self.entries,&q);
+        if !self.hidden{self.rows.retain(|&i|!self.entries[i].hidden);}
     }
     fn select_missing(&mut self,names:&BTreeSet<String>){
         self.selected=self.rows.iter().copied().filter(|i|{
@@ -135,11 +139,15 @@ impl Tab {
             ui.add_space(8.);
             ui.add_enabled_ui(!self.home(),|ui|{
                 let resp=ui.add_sized([200.,31.],TextEdit::singleline(&mut self.query).hint_text("Search  (Ctrl+F)"))
-                    .on_hover_text("Type to filter. Press Enter to search subfolders.");
+                    .on_hover_text("Combine words, ext:pdf,docx, kind:folder or -draft. Enter includes subfolders.");
                 if ui.input(|i|i.modifiers.ctrl&&i.key_pressed(Key::F)){resp.request_focus();}
                 if resp.changed(){
                     self.selected.clear();self.anchor=None;
-                    if self.deep{self.load();}else{self.filter();}
+                    if self.deep && !self.query.trim().is_empty(){
+                        self.search=None; self.scan=None; self.rows.clear(); self.entries.clear();
+                        self.summary="Waiting for typing to finish…".into();
+                        self.pending=Some(std::time::Instant::now());
+                    }else if self.deep{self.load();}else{self.filter();}
                 }
                 if tool(ui,"\u{e721}","Search subfolders   Enter",self.deep,!self.query.trim().is_empty())
                     || (resp.lost_focus()&&ui.input(|i|i.key_pressed(Key::Enter))){self.find();}
@@ -160,7 +168,10 @@ fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons,prefs:&Preferences,thumbs:&mut Th
     let date=if width>500.{151.}else{0.};
     let kind=if width>620.{85.}else{0.};
     let name=width-89.-date-kind;
-    if !t.grid {
+    use Mode::{Details,List,Cards,Grid,Photos,Columns};
+    let mode=if prefs.adaptive && width<410.{List}else{prefs.layout};
+    let step=f32::from(prefs.size.clamp(1,5)-1);
+    if mode==Details {
     let cols=[name,date,kind,89.];
     let (r,_)=ui.allocate_exact_size(vec2(width,28.),Sense::hover());
     let mut x=r.left();
@@ -187,16 +198,23 @@ fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons,prefs:&Preferences,thumbs:&mut Th
     }
     if !t.summary.is_empty(){ui.weak(&t.summary);}
     if !t.error.is_empty(){ui.colored_label(RED,&t.error);}
-    if t.scan.is_some(){ui.spinner();return None;}
+    if t.scan.is_some()||t.pending.is_some(){ui.spinner();return None;}
     let visible=&t.rows;
     if visible.is_empty()&&t.error.is_empty(){ui.add_space(40.);ui.vertical_centered(|ui|{ui.weak(if t.query.is_empty(){"This folder is empty"}else{"No matching items"});});}
     let count=visible.len();
     let total:u64=t.selected.iter().map(|i|t.entries[*i].size).sum();
     let h=(ui.available_height()-33.).max(40.);
-    let cols=if t.grid{((width/115.) as usize).max(1)}else{1};
-    let row_h=if t.grid{108.}else if t.deep{46.}else{28.};
+    let tile=if mode==Photos{94.+step*24.}else{40.+step*16.};
+    let (min_width,row_h)=match mode{
+        Grid|Photos=>(tile+54.,tile+52.),
+        Cards=>(226.+step*18.,58.+step*8.),
+        Columns=>(170.+step*20.,22.+step*5.),
+        List=>(width.max(1.),22.+step*5.),
+        Details=>(width.max(1.),24.+step*5.+if t.deep{18.}else{0.}),
+    };
+    let cols=((width/min_width) as usize).max(1);
     let cell_width=width/cols as f32;
-    let mut area=ScrollArea::vertical().id_salt((&t.path,t.generation,t.grid)).max_height(h).auto_shrink([false,false]);
+    let mut area=ScrollArea::vertical().id_salt((&t.path,t.generation,mode,prefs.size)).max_height(h).auto_shrink([false,false]);
     if let Some(index)=t.reveal.take(){
         if let Some(i)=visible.iter().position(|&n|n==index){
             let y=(i/cols) as f32*(row_h+ui.spacing().item_spacing.y);
@@ -226,19 +244,31 @@ fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons,prefs:&Preferences,thumbs:&mut Th
             if res.middle_clicked()&&e.folder{t.selected.clear();t.selected.insert(idx);action=Some(Action::Tab);}
             let sel=t.selected.contains(&idx);
             if sel||res.hovered(){ui.painter().rect_filled(r,6,if sel{SELECT}else{TILE});}
-            if t.grid {
-                thumbs.draw(ui,prefs,icons,e,r.center_top()+vec2(0.,35.),54.);
-                let label=ui.painter().layout(e.name.clone(),FontId::proportional(13.),INK,cell_width-10.);
+            let label_name=if prefs.extensions||e.folder{&e.name[..]}else{
+                e.path.file_stem().and_then(|s|s.to_str()).unwrap_or(&e.name)
+            };
+            if matches!(mode,Grid|Photos) {
+                thumbs.draw(ui,prefs,icons,e,r.center_top()+vec2(0.,tile*0.5+5.),tile);
+                let label=ui.painter().layout(label_name.to_owned(),FontId::proportional(13.),INK,cell_width-10.);
                 ui.painter().with_clip_rect(ui.clip_rect().intersect(r)).galley(
-                    r.center_top()+vec2(-label.size().x/2.,66.),label,INK);
+                    r.center_top()+vec2(-label.size().x/2.,tile+10.),label,INK);
+            }else if mode!=Details{
+                let size=row_h-if mode==Cards{18.}else{6.};
+                let at=r.left_center()+vec2(size+14.,0.);
+                thumbs.draw(ui,prefs,icons,e,r.left_center()+vec2(size*0.5+6.,0.),size);
+                text(ui,at-vec2(0.,if mode==Cards{10.}else{0.}),label_name,14.,INK,cell_width-size-22.);
+                if mode==Cards{
+                    let info=if e.folder{e.modified()}else{format!("{}   ·   {}",e.kind,bytes(e.size))};
+                    text(ui,at+vec2(0.,10.),&info,12.,MUTED,cell_width-size-22.);
+                }
             }else{
             let origin=r.left_center()-vec2(0.,if t.deep{9.}else{0.});
-            thumbs.draw(ui,prefs,icons,e,origin+vec2(16.,0.),18.);
+            thumbs.draw(ui,prefs,icons,e,origin+vec2(16.,0.),16.+step*3.);
             if t.deep{
                 let parent=e.path.parent().unwrap_or(Path::new("")).display().to_string();
                 text(ui,origin+vec2(34.,19.),&parent,12.,MUTED,width-48.);
             }
-            text(ui,origin+vec2(34.,0.),&e.name,14.,INK,name-41.);
+            text(ui,origin+vec2(34.,0.),label_name,14.,INK,name-41.);
             text(ui,origin+vec2(name+8.,0.),&e.modified(),13.,MUTED,date-10.);
             text(ui,origin+vec2(name+date+8.,0.),&e.kind,13.,MUTED,kind-10.);
             if !e.folder{text(ui,origin+vec2(width-81.,0.),&bytes(e.size),13.,MUTED,82.);}
@@ -368,9 +398,9 @@ impl Files {
     }
     fn toolbar(&mut self,ui:&mut Ui){
         let tab=&self.tabs[self.active];
-        let grid=tab.grid;
+        let mut dual=self.other.is_some();
         let mut sort=None;
-        let mut view_mode=None;
+
         let mut split=false;
         let mut compare=false;
         let n=tab.selected.len();
@@ -399,8 +429,30 @@ impl Files {
                 if ui.button("Reverse order").clicked(){sort=Some(tab.sort);ui.close_menu();}
             });
             ui.menu_button("\u{e8a9}   View   \u{e70d}",|ui|{
-                if ui.selectable_label(!grid,"Details").clicked(){view_mode=Some(false);ui.close_menu();}
-                if ui.selectable_label(grid,"Large icons").clicked(){view_mode=Some(true);ui.close_menu();}
+                use Mode::{Details,List,Cards,Grid,Photos,Columns};
+                let p=&mut self.prefs;
+                ui.set_min_width(325.);
+                ui.strong("Layout");
+                ui.horizontal(|ui|{
+                    for (m,symbol,label) in [(Details,"\u{e9d5}","Details"),(List,"\u{e700}","List"),(Cards,"\u{e8fd}","Cards"),(Grid,"\u{e80a}","Grid"),(Photos,"\u{eb9f}","Photos"),(Columns,"\u{e8c9}","Columns")]{
+                        let selected=p.layout==m;
+                        let color=if selected{SURFACE}else{INK};
+                        let (r,res)=ui.allocate_exact_size(vec2(52.,54.),Sense::click());
+                        ui.painter().rect_filled(r,6,if selected{ACCENT}else if res.hovered(){EDGE}else{TILE});
+                        glyph(ui,r.center()-vec2(0.,10.),symbol,16.,color);
+                        ui.painter().text(r.center()+vec2(0.,12.),Align2::CENTER_CENTER,label,FontId::proportional(12.),color);
+                        if res.clicked(){p.layout=m;if m==Photos{p.thumbnails=true;}}
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui|{ui.label("Size");ui.spacing_mut().slider_width=235.;ui.add(Slider::new(&mut p.size,1..=5));});
+                ui.separator();
+                ui.checkbox(&mut p.hidden,"Hidden items");
+                ui.checkbox(&mut p.extensions,"File extensions");
+                ui.checkbox(&mut p.thumbnails,"Thumbnails");
+                ui.checkbox(&mut p.adaptive,"Adaptive layout").on_hover_text("Use List in narrow panes");
+                if ui.checkbox(&mut dual,"Dual pane").changed(){split=true;}
+                ui.checkbox(&mut p.shelf,"Shelf").on_hover_text("Show items ready to copy or move");
             });
             if let Some(j)=self.other{
                 let target=&self.tabs[j];
@@ -414,7 +466,7 @@ impl Files {
             ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                 if tool(ui,"\u{e713}","Files settings   Ctrl+,",self.settings,true){self.settings=!self.settings;}
                 if ui.add_enabled(self.other.is_none(),Button::new("\u{e8a1}   Preview").fill(if self.preview&&self.other.is_none(){SELECT}else{SURFACE})).on_hover_text("Space").clicked(){self.preview=!self.preview;}
-                split=ui.add(Button::new("\u{e89f}   Split").fill(if self.other.is_some(){SELECT}else{SURFACE})).on_hover_text("F6").clicked();
+                split|=ui.add(Button::new("\u{e89f}   Split").fill(if self.other.is_some(){SELECT}else{SURFACE})).on_hover_text("F6").clicked();
             });
         });
         if split{self.split();}
@@ -424,7 +476,7 @@ impl Files {
         }
         let tab=&mut self.tabs[self.active];
         if let Some(i)=sort{tab.reverse=tab.sort==i&&!tab.reverse;tab.sort=i;tab.order();}
-        if let Some(grid)=view_mode{tab.grid=grid;}
+
         if let Some(cmd)=cmd{self.handle(ui.ctx(),cmd);}
     }
     fn keys(&mut self,ctx:&Context){
@@ -546,7 +598,7 @@ impl Files {
             let inside=ui.input(|i|i.pointer.interact_pos().is_some_and(|p|ui.max_rect().contains(p))&&i.pointer.any_pressed());
             if inside{focus=true;}
             if tab.home(){
-                if let Some(p)=home(ui,&self.places,&self.pins,&self.drives,&mut self.icons){tab.go(p);focus=true;}
+                if let Some(p)=home(ui,&self.places,&self.pins,&self.drives,&mut self.prefs,&mut self.thumbs,&mut self.icons){tab.go(p);focus=true;}
             }else{cmd=list(ui,tab,&mut self.icons,&self.prefs,&mut self.thumbs);}
         });
         if focus||cmd.is_some(){self.select(index);}
@@ -564,7 +616,7 @@ impl eframe::App for Files {
         self.thumbs.update(ctx);
         let side=self.prefs.color(SIDEBAR,self.glass_ok);
         let surface=self.prefs.color(SURFACE,self.glass_ok);
-        if ctx.input(|i|i.key_pressed(Key::F5)){self.thumbs=Thumbs::default();self.preview_path=None;}
+        if ctx.input(|i|i.key_pressed(Key::F5)){self.icons.clear();self.thumbs=Thumbs::default();self.preview_path=None;}
         if let Some(Ok(d))=poll(&mut self.disks){self.drives=d;}
         if let Some(result)=poll(&mut self.work){
             self.message=result.err().unwrap_or_default();
@@ -573,6 +625,14 @@ impl eframe::App for Files {
             self.disks=Some(worker(drives));
         }
         for t in &mut self.tabs{
+            if t.hidden!=self.prefs.hidden{
+                t.hidden=self.prefs.hidden;t.selected.clear();t.anchor=None;
+                if t.deep{t.find();}else{t.filter();}
+            }
+            if let Some(start)=t.pending{
+                if start.elapsed()>=Duration::from_millis(320){t.find();}
+                else{ctx.request_repaint_after(Duration::from_millis(50));}
+            }
             if let Some(result)=t.search.as_mut().and_then(|s|poll(&mut s.job)){
                 t.search=None;
                 match result{
@@ -638,18 +698,18 @@ impl eframe::App for Files {
         });
         SidePanel::left("places").default_width(195.).width_range(160. ..=290.).frame(egui::Frame::new().fill(side).inner_margin(9)).show(ctx,|ui|{
             let tab=&mut self.tabs[self.active];
-            if place(ui,"Home","\u{e80f}",tab.home()){tab.go(PathBuf::new());}
+            if place(ui,"Home","\u{e80f}",tab.home(),None){tab.go(PathBuf::new());}
             ScrollArea::vertical().max_height((ui.available_height()-48.).max(100.)).auto_shrink([false,false]).show(ui,|ui|{
                 ui.add_space(9.);ui.separator();ui.add_space(5.);
                 for p in &self.places{
-                    if place(ui,&p.name,p.icon,tab.path==p.path){tab.go(p.path.clone());}
+                    if place(ui,&p.name,p.icon,tab.path==p.path,Some((&p.path,&self.prefs,&mut self.thumbs,&mut self.icons))){tab.go(p.path.clone());}
                 }
                 let mut unpin=None;
                 for (i,path) in self.pins.iter().enumerate(){
                     ui.horizontal(|ui|{
                         let width=(ui.available_width()-36.).max(65.);
                         ui.allocate_ui_with_layout(vec2(width,31.),Layout::top_down(Align::Min),|ui|{
-                            if place(ui,&title(path),"\u{e8b7}",tab.path==*path){tab.go(path.clone());}
+                            if place(ui,&title(path),"\u{e8b7}",tab.path==*path,Some((path,&self.prefs,&mut self.thumbs,&mut self.icons))){tab.go(path.clone());}
                         });
                         if tool(ui,"\u{e77a}","Unpin from Quick access",false,true){unpin=Some(i);}
                     });
@@ -662,7 +722,7 @@ impl eframe::App for Files {
                 ui.label(RichText::new("   \u{e7f4}    This PC").color(INK));
                 ui.add_space(5.);
                 for d in &self.drives{
-                    if place(ui,&format!("Drive ({})",d.path.display().to_string().trim_end_matches('\\')),"\u{eda2}",tab.path==d.path){tab.go(d.path.clone());}
+                    if place(ui,&format!("Drive ({})",d.path.display().to_string().trim_end_matches('\\')),"\u{eda2}",tab.path==d.path,None){tab.go(d.path.clone());}
                     let (r,_)=ui.allocate_exact_size(vec2(ui.available_width(),5.),Sense::hover());
                     meter(ui,Rect::from_min_max(r.min+vec2(38.,0.),r.max-vec2(9.,2.)),d);
                 }
@@ -674,6 +734,20 @@ impl eframe::App for Files {
         });
         if self.other.is_none()&&self.preview&&!self.tabs[self.active].home(){
             SidePanel::right("inspect").frame(egui::Frame::new().fill(side)).default_width(250.).width_range(185. ..=390.).show(ctx,|ui|self.inspect(ui));
+        }
+        if self.prefs.shelf{
+            TopBottomPanel::bottom("transfer shelf").show(ctx,|ui|{
+                ui.horizontal(|ui|{
+                    ui.strong(if self.cut&&!self.clip.is_empty(){"Move"}else{"Copy"});
+                    if self.clip.is_empty(){ui.weak("Select items and press Ctrl+C or Ctrl+X");}
+                    else{
+                        if ui.button("Clear").clicked(){self.clip.clear();}
+                        ScrollArea::horizontal().show(ui,|ui|{
+                            self.clip.retain(|path|!ui.button(format!("{}  ×",title(path))).on_hover_text(path.display().to_string()).clicked());
+                        });
+                    }
+                });
+            });
         }
         CentralPanel::default().frame(egui::Frame::new().fill(surface).inner_margin(8)).show(ctx,|ui|{
             if let Some(other)=self.other{

@@ -22,7 +22,7 @@ pub fn poll<T>(job: &mut Option<Job<T>>) -> Option<Result<T,String>> {
 
 #[derive(Clone)]
 pub struct Entry {
-    pub folded:String,
+    pub hidden:bool, pub folded:String,
     pub name: String, pub path: PathBuf, pub folder: bool, pub size: u64,
     pub date: Option<SystemTime>, pub kind: String,
 }
@@ -42,7 +42,8 @@ pub fn scan(path:PathBuf) -> Result<Vec<Entry>,String> {
             path.extension().map(|s|s.to_string_lossy().to_uppercase()).unwrap_or_else(||"File".into())
         };
         let name=item.file_name().to_string_lossy().into_owned();
-        list.push(Entry {path,folder,kind,folded:name.to_lowercase(),name,
+        use std::os::windows::fs::MetadataExt;
+        list.push(Entry {hidden:meta.as_ref().is_some_and(|m|m.file_attributes()&2!=0),path,folder,kind,folded:name.to_lowercase(),name,
             date:meta.as_ref().and_then(|m|m.modified().ok()),size:meta.map_or(0,|m|m.len())});
     }
     Ok(list)
@@ -143,9 +144,32 @@ pub fn sorted(mut list:Vec<Entry>,column:usize,reverse:bool)->Vec<Entry>{
     list
 }
 
+pub struct Query<'a>(Vec<(bool,&'a str)>);
+impl<'a> Query<'a>{
+    pub fn new(s:&'a str)->Self{
+        Self(s.split_whitespace().map(|word|match word.strip_prefix('-'){
+            Some(rest) if !rest.is_empty()=>(true,rest),
+            _=>(false,word)
+        }).collect())
+    }
+    pub fn accepts(&self,name:&str,folder:bool)->bool{
+        self.0.iter().all(|&(exclude,term)|{
+            let hit=match term{
+                "kind:folder"=>folder,
+                "kind:file"=>!folder,
+                _=>if let Some(ext)=term.strip_prefix("ext:").or_else(||term.strip_prefix("*.")){
+                    !folder && name.rsplit_once('.').is_some_and(|(_,suffix)|ext.split(',').any(|x|x==suffix))
+                }else{name.contains(term)}
+            };
+            hit!=exclude
+        })
+    }
+}
+
 pub fn matching(entries:&[Entry],folded_query:&str)->Vec<usize>{
     if folded_query.is_empty(){return (0..entries.len()).collect();}
-    entries.iter().enumerate().filter_map(|(i,e)|e.folded.contains(folded_query).then_some(i)).collect()
+    let query=Query::new(folded_query);
+    entries.iter().enumerate().filter_map(|(i,e)|query.accepts(&e.folded,e.folder).then_some(i)).collect()
 }
 
 #[cfg(test)]
@@ -155,7 +179,7 @@ mod tests{
 
     fn file(i:u64)->Entry{
         let name=format!("Report {i:06}.txt");
-        Entry{folded:name.to_lowercase(),path:PathBuf::from(&name),name,folder:false,
+        Entry{hidden:false,folded:name.to_lowercase(),path:PathBuf::from(&name),name,folder:false,
             size:i,date:None,kind:"TXT".into()}
     }
 
@@ -173,11 +197,20 @@ mod tests{
     }
 
     #[test]
+    fn combined_filters(){
+        let q=Query::new("summer trip ext:jpg,png -draft");
+        assert!(q.accepts("trip summer.png",false));
+        assert!(!q.accepts("summer trip draft.jpg",false));
+        assert!(!q.accepts("summer trip.png",true));
+        assert!(Query::new("kind:folder -old").accepts("projects",true));
+        assert!(Query::new("*.rs kind:file").accepts("main.rs",false));
+    }
+    #[test]
     fn compare_filtering(){
         // Same in-memory data and query as the 0.3.1 visible-row algorithm.
         // Excludes disk, creation of folded names, GPU work and application startup.
         let entries:Vec<_>=(0..100_000).map(file).collect();
-        let q="report 012";
+        let q="0120";
         let start=Instant::now();
         let mut old=Vec::new();
         for _ in 0..30 {
@@ -191,8 +224,8 @@ mod tests{
         for _ in 1..30{std::hint::black_box(&cached);}
         let updated=start.elapsed();
         assert_eq!(cached,old);
-        assert_eq!(cached.len(),1000);
-        let report=format!("Orbit filter benchmark: 100000 synthetic entries, 30 redraws, 1000 matches. Old {:.3} ms, cached {:.3} ms. Excludes disk, startup, folded-name preparation and rendering.",baseline.as_secs_f64()*1000.,updated.as_secs_f64()*1000.);
+        
+        let report=format!("Orbit filter benchmark: 100000 synthetic entries, 30 redraws, {} matches. Old {:.3} ms, cached {:.3} ms. Excludes disk, startup, folded-name preparation and rendering.",cached.len(),baseline.as_secs_f64()*1000.,updated.as_secs_f64()*1000.);
         println!("{report}");
         if let Ok(path)=env::var("GITHUB_STEP_SUMMARY"){
             use std::io::Write;

@@ -54,11 +54,13 @@ pub fn title(path:&Path)->String{
         path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
     }
 }
-pub fn place(ui:&mut Ui,name:&str,icon:&str,active:bool)->bool{
+pub fn place(ui:&mut Ui,name:&str,icon:&str,active:bool,folder:Option<(&PathBuf,&Preferences,&mut Thumbs,&mut Icons)>)->bool{
     let (r,res)=ui.allocate_exact_size(vec2(ui.available_width(),31.),Sense::click());
     if active||res.hovered(){ui.painter().rect_filled(r,4,if active{EDGE}else{TILE});}
     if active{ui.painter().rect_filled(Rect::from_center_size(r.left_center()+vec2(1.,0.),vec2(3.,16.)),2,ACCENT);}
-    glyph(ui,r.left_center()+vec2(20.,0.),icon,15.,ACCENT);
+    if let Some((path,prefs,thumbs,icons))=folder{
+        thumbs.item(ui,prefs,icons,path,"Folder",r.left_center()+vec2(20.,0.),20.);
+    }else{glyph(ui,r.left_center()+vec2(20.,0.),icon,15.,ACCENT);}
     text(ui,r.left_center()+vec2(38.,0.),name,14.,INK,r.width()-41.);
     res.clicked()
 }
@@ -82,7 +84,7 @@ pub fn shell(ui:&Ui,cache:&mut Icons,key:&str,real:Option<&Path>,at:Pos2,size:f3
     }else{icon(ui,at,key);}
 }
 
-pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],icons:&mut Icons)->Option<PathBuf>{
+pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],prefs:&mut Preferences,thumbs:&mut Thumbs,icons:&mut Icons)->Option<PathBuf>{
     let mut go=None;
     ScrollArea::vertical().show(ui,|ui|{
         egui::Frame::new().inner_margin(12).show(ui,|ui|{
@@ -105,9 +107,17 @@ pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],icons:&mu
                         let (r,res)=ui.allocate_exact_size(vec2(width,63.),Sense::click());
                         if res.hovered(){ui.painter().rect_filled(r,4,TILE);}
                         let at=r.left_center();
-                        if *special {
-                            shell(ui,icons,&format!("place:{name}"),Some(path),at+vec2(27.,0.),40.);
-                        }else{shell(ui,icons,"Folder",None,at+vec2(27.,0.),40.);}
+                        thumbs.item(ui,prefs,icons,path,"Folder",at+vec2(27.,0.),42.);
+                        if !*special{glyph(ui,r.right_center()-vec2(12.,-10.),"\u{e718}",11.,MUTED);}
+                        res.context_menu(|ui|{
+                            if ui.button("Choose icon…").clicked(){
+                                if prefs.choose(path,None){*thumbs=Thumbs::default();}
+                                ui.close_menu();
+                            }
+                            if prefs.custom.contains_key(*path)&&ui.button("Restore Windows icon").clicked(){
+                                prefs.custom.remove(*path);ui.close_menu();
+                            }
+                        });
                         text(ui,at+vec2(56.,-9.),name,14.,INK,width-62.);
                         let location=path.parent().map(title).unwrap_or_default();
                         text(ui,at+vec2(56.,10.),&location,12.,MUTED,width-62.);

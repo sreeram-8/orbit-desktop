@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Serialize,Deserialize,Clone,PartialEq)]
 #[serde(default)]
 pub struct Preferences {
+    pub layout:Mode, pub size:u8, pub hidden:bool, pub extensions:bool, pub adaptive:bool, pub shelf:bool,
     pub glass:bool,
     pub opacity:u8,
     pub preview:bool,
@@ -20,7 +21,7 @@ pub struct Preferences {
 
 impl Default for Preferences {
     fn default()->Self{
-        Self{glass:false,opacity:192,preview:false,thumbnails:true,restore:false,
+        Self{layout:Mode::Details,size:2,hidden:false,extensions:true,adaptive:false,shelf:false,glass:false,opacity:192,preview:false,thumbnails:true,restore:false,
             folders:Vec::new(),active:0,split:None,custom:BTreeMap::new(),types:BTreeMap::new()}
     }
 }
@@ -43,10 +44,13 @@ impl Preferences{
         Color32::from_rgba_unmultiplied(c.r(),c.g(),c.b(),self.opacity.clamp(115,245))
     }
     pub fn set_icon(&mut self,item:&Entry,by_type:bool)->bool{
+        self.choose(&item.path,by_type.then_some(&item.kind))
+    }
+    pub fn choose(&mut self,path:&Path,kind:Option<&String>)->bool{
         let Some(source)=rfd::FileDialog::new().set_title("Choose an Orbit icon")
             .add_filter("Icons and images",&["ico","png","jpg","jpeg","bmp","webp"]).pick_file() else{return false;};
-        if by_type{self.types.insert(item.kind.clone(),source);}
-        else{self.custom.insert(item.path.clone(),source);}
+        if let Some(k)=kind{self.types.insert(k.clone(),source);}
+        else{self.custom.insert(path.to_owned(),source);}
         true
     }
     pub fn panel(&mut self,ui:&mut Ui,available:bool,preview:&mut bool)->bool{
@@ -70,7 +74,7 @@ impl Preferences{
         ui.add_space(9.);ui.separator();ui.add_space(9.);
         ui.label(RichText::new("Browsing").strong());
         ui.checkbox(preview,"Show the preview pane");
-        ui.checkbox(&mut self.thumbnails,"Image thumbnails in Large icons view");
+        ui.checkbox(&mut self.thumbnails,"Image thumbnails");
         ui.checkbox(&mut self.restore,"Reopen my tabs and split view at launch");
         ui.weak("When enabled, folder paths are saved on this PC.");
         ui.add_space(9.);ui.separator();ui.add_space(9.);

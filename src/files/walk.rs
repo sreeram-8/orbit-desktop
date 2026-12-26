@@ -21,11 +21,12 @@ impl Drop for Walk {
 }
 impl Walk {
     pub fn visited(&self) -> usize { self.visited.load(Ordering::Relaxed) }
-    pub fn start(root:PathBuf, query:Option<String>)->Self {
+    pub fn start(root:PathBuf, query:Option<(String,bool)>)->Self {
         let stop=Arc::new(AtomicBool::new(false));
         let visited=Arc::new(AtomicUsize::new(0));
         let (cancel,count)=(stop.clone(),visited.clone());
         let job=worker(move||{
+            let filter=query.as_ref().map(|(s,h)|(Query::new(s),*h));
             let mut report=Report::default();
             let mut dirs=vec![root.clone()];
             while let Some(dir)=dirs.pop(){
@@ -44,19 +45,22 @@ impl Walk {
                         report.skipped+=1;
                         continue;
                     }
+                    let hidden=meta.file_attributes()&2!=0;
+                    if hidden && matches!(filter,Some((_,false))){continue;}
                     if meta.is_dir(){dirs.push(item.path());}
                     else{
                         report.files+=1;
                         report.bytes=report.bytes.saturating_add(meta.len());
                     }
-                    if let Some(q)=&query{
+                    if let Some((q,_))=&filter{
                         let name=item.file_name().to_string_lossy().into_owned();
-                        if name.to_lowercase().contains(q){
+                        let folded=name.to_lowercase();
+                        if q.accepts(&folded,meta.is_dir()){
                             let path=item.path();
                             let kind=if meta.is_dir(){"Folder".into()}else{
                                 path.extension().map(|s|s.to_string_lossy().to_uppercase()).unwrap_or_else(||"File".into())
                             };
-                            report.matches.push(Entry{path,folded:name.to_lowercase(),name,kind,folder:meta.is_dir(),size:meta.len(),date:meta.modified().ok()});
+                            report.matches.push(Entry{path,hidden,folded,name,kind,folder:meta.is_dir(),size:meta.len(),date:meta.modified().ok()});
                             if report.matches.len()>=10_000 {report.limited=true;return Ok(report);}
                         }
                     }
