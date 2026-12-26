@@ -1,4 +1,4 @@
-# Orbit Desktop · 0.3.4
+# Orbit Desktop · 0.3.5
 
 Orbit Files is an independent Rust file manager based on the 0.3.0 code. It uses Windows shell icons and an Explorer-style dark layout. It does not build, bundle or launch RustyFiles. Earlier 0.4.0 builds used RustyFiles and remain separate in Git history.
 

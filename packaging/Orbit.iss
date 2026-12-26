@@ -1,7 +1,7 @@
 [Setup]
 AppId=OrbitDesktop.sreeram8
 AppName=Orbit Desktop
-AppVersion=0.3.4
+AppVersion=0.3.5
 AppPublisher=Orbit Desktop
 AppPublisherURL=https://github.com/sreeram-8/orbit-desktop
 DefaultDirName={localappdata}\Programs\Orbit Desktop
@@ -12,7 +12,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
 WizardStyle=modern
 OutputDir=..\dist
-OutputBaseFilename=Orbit-Desktop-0.3.4-Setup-x64
+OutputBaseFilename=Orbit-Desktop-0.3.5-Setup-x64
 UninstallDisplayIcon={app}\orbit-desktop.exe
 Compression=lzma2/fast
 SolidCompression=yes

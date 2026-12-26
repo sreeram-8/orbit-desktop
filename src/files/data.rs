@@ -125,6 +125,7 @@ impl Prompt {
         let path=&self.paths[0];
         let target=if self.action=="Rename" {path.with_file_name(name)} else {path.join(name)};
         if target.try_exists().map_err(|e|e.to_string())? {return Err("That name already exists".into());}
+        if self.action=="New text file"{return fs::File::create_new(target).map(|_|()).map_err(|e|e.to_string());}
         if self.action=="Rename" {fs::rename(path,target)} else {fs::create_dir(target)}.map_err(|e|e.to_string())
     }
 }

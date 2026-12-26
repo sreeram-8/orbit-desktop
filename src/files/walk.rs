@@ -11,7 +11,7 @@ pub struct Walk {
 #[derive(Default)]
 pub struct Report {
     pub matches: Vec<Entry>,
-    pub files: usize,
+    pub files: usize,pub folders:usize,pub allocated:u64,
     pub bytes: u64,
     pub skipped: usize,
     pub limited: bool,
@@ -47,9 +47,10 @@ impl Walk {
                     }
                     let hidden=meta.file_attributes()&2!=0;
                     if hidden && matches!(filter,Some((_,false))){continue;}
-                    if meta.is_dir(){dirs.push(item.path());}
+                    if meta.is_dir(){report.folders+=1;dirs.push(item.path());}
                     else{
                         report.files+=1;
+                        if filter.is_none(){report.allocated=report.allocated.saturating_add(allocation(&item.path()).unwrap_or(meta.len()));}
                         report.bytes=report.bytes.saturating_add(meta.len());
                     }
                     if let Some((q,_))=&filter{
@@ -84,4 +85,11 @@ pub fn save_pins(pins:&[PathBuf])->Result<(),String>{
     fs::create_dir_all(path.parent().unwrap()).map_err(|e|e.to_string())?;
     let value=pins.iter().map(|p|p.display().to_string()).collect::<Vec<_>>().join("\n");
     fs::write(path,value).map_err(|e|e.to_string())
+}
+pub fn allocation(path:&Path)->Option<u64>{
+    use std::os::windows::ffi::OsStrExt;
+    let wide:Vec<_>=path.as_os_str().encode_wide().chain([0]).collect();
+    let mut high=0;
+    let low=unsafe{windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW(wide.as_ptr(),&mut high)};
+    (low!=u32::MAX).then_some((high as u64)<<32|low as u64)
 }

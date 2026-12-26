@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Serialize,Deserialize,Clone,PartialEq)]
 #[serde(default)]
 pub struct Preferences {
+    pub tags:BTreeMap<PathBuf,usize>,pub explorer:bool,pub extended:bool,pub dark:u8,pub accent:usize,pub delay:u64,pub single:bool,
     pub layout:Mode, pub size:u8, pub hidden:bool, pub extensions:bool, pub adaptive:bool, pub shelf:bool,
     pub glass:bool,
     pub opacity:u8,
@@ -21,7 +22,7 @@ pub struct Preferences {
 
 impl Default for Preferences {
     fn default()->Self{
-        Self{layout:Mode::Details,size:2,hidden:false,extensions:true,adaptive:false,shelf:false,glass:false,opacity:192,preview:false,thumbnails:true,restore:false,
+        Self{tags:BTreeMap::new(),explorer:true,extended:true,dark:25,accent:4,delay:320,single:false,layout:Mode::Details,size:2,hidden:false,extensions:true,adaptive:false,shelf:false,glass:false,opacity:192,preview:false,thumbnails:true,restore:false,
             folders:Vec::new(),active:0,split:None,custom:BTreeMap::new(),types:BTreeMap::new()}
     }
 }
@@ -53,14 +54,22 @@ impl Preferences{
         else{self.custom.insert(path.to_owned(),source);}
         true
     }
-    pub fn panel(&mut self,ui:&mut Ui,available:bool,preview:&mut bool)->bool{
+    pub fn panel(&mut self,ui:&mut Ui,available:bool,preview:&mut bool,page:usize)->bool{
         let mut reset=false;
+        match page{
+        0=>{
+            ui.checkbox(&mut self.explorer,"Include Explorer Quick access folders");
+            ui.checkbox(preview,"Show preview pane");
+            ui.checkbox(&mut self.shelf,"Show transfer shelf");
+        }
+        1=>{
+        ui.label("Accent colour");
         ui.horizontal(|ui|{
-            ui.label(RichText::new("\u{e713}").color(ACCENT).size(20.));
-            ui.heading("  Files settings");
+            for (i,(name,c)) in extras::TAGS.iter().enumerate(){
+                if ui.selectable_label(self.accent==i,RichText::new("●").color(*c).size(24.)).on_hover_text(*name).clicked(){self.accent=i;}
+            }
         });
-        ui.add_space(10.);
-        ui.label(RichText::new("Appearance").strong());
+        ui.add(Slider::new(&mut self.dark,12..=48).text("Background brightness"));
         ui.checkbox(&mut self.glass,"Liquid glass");
         ui.weak("Use the Windows acrylic backdrop behind the Explorer layout.");
         if self.glass{
@@ -71,14 +80,17 @@ impl Preferences{
                 ui.label("Solid");
             });
         }
-        ui.add_space(9.);ui.separator();ui.add_space(9.);
-        ui.label(RichText::new("Browsing").strong());
-        ui.checkbox(preview,"Show the preview pane");
-        ui.checkbox(&mut self.thumbnails,"Image thumbnails");
-        ui.checkbox(&mut self.restore,"Reopen my tabs and split view at launch");
-        ui.weak("When enabled, folder paths are saved on this PC.");
-        ui.add_space(9.);ui.separator();ui.add_space(9.);
-        ui.label(RichText::new("Personalized icons").strong());
+        }
+        2=>{ui.checkbox(&mut self.restore,"Reopen tabs and split view at launch");ui.weak("Tab paths are saved locally when enabled.");}
+        3=>{
+            ui.checkbox(&mut self.hidden,"Hidden items");ui.checkbox(&mut self.extensions,"File extensions");
+            ui.checkbox(&mut self.thumbnails,"Image thumbnails");ui.checkbox(&mut self.adaptive,"Adapt layout to narrow panes");
+            ui.add(Slider::new(&mut self.size,1..=5).text("Item size"));
+        }
+        4=>{ui.checkbox(&mut self.extended,"Show compression and image conversion actions");}
+        5=>{ui.checkbox(&mut self.single,"Open items with a single click");ui.label("Ctrl+T   New tab\nCtrl+F   Search\nF6   Split view\nAlt+Enter   Properties\nCtrl+Shift+C   Copy path");}
+        6=>{ui.add(Slider::new(&mut self.delay,150..=1200).text("Search delay (ms)"));ui.weak("Press Enter to include subfolders. Combine ext:jpg,png with words or -exclusions.");}
+        7=>{
         ui.weak("Right-click a file or folder to choose an image for it. A custom item icon takes priority over its file type. Keep the chosen image at its original path.");
         let mut remove_file=None;
         let mut remove_type=None;
@@ -99,6 +111,9 @@ impl Preferences{
         if self.custom.is_empty()&&self.types.is_empty(){ui.weak("Using Windows icons");}
         ui.add_space(12.);
         ui.weak("Changes apply to Orbit Files only.");
+        }
+        _=>{ui.label(concat!("Orbit Files   ",env!("CARGO_PKG_VERSION")));ui.hyperlink("https://github.com/sreeram-8/orbit-desktop");}
+        }
         reset
     }
 }
