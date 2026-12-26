@@ -165,8 +165,8 @@ impl Properties{
         if self.walk.is_some(){ctx.request_repaint_after(Duration::from_millis(120));}
         let mut close=false;let mut changed=false;
         let dialog=Modal::new(Id::new("properties")).show(ctx,|ui|{
-            ui.set_width(550.);
-            ui.heading(format!("{} — Properties",title(&self.path)));
+            ui.set_width(550.);ui.add_space(6.);
+            ui.add(Label::new(RichText::new(format!("{} — Properties",title(&self.path))).size(17.).strong()).truncate());
             ui.add_space(10.);
             let Some(meta)=self.meta.as_ref() else{if self.load.is_some(){ui.spinner();}else{ui.label(&self.error);}close=ui.button("Close").clicked();return;};
             ui.horizontal(|ui|{
@@ -175,7 +175,11 @@ impl Properties{
                 ui.add_enabled(self.path.parent().is_some(),TextEdit::singleline(&mut self.name).desired_width(418.));
             });
             ui.horizontal(|ui|{
-                for (i,title) in ["General","Security","Sharing","Customize"].iter().enumerate(){ui.selectable_value(&mut self.tab,i,*title);}
+                for (i,title) in ["General","Security","Sharing","Customize"].iter().enumerate(){let (r,res)=ui.allocate_exact_size(vec2(131.,32.),Sense::click());
+                    if res.clicked(){self.tab=i;}
+                    if res.hovered(){ui.painter().rect_filled(r,6,TILE);}
+                    ui.painter().text(r.center(),Align2::CENTER_CENTER,*title,FontId::proportional(14.),if self.tab==i{INK}else{MUTED});
+                    if self.tab==i{ui.painter().hline(r.x_range(),r.bottom(),Stroke::new(2.0_f32,ACCENT));}}
             });
             ui.separator();
             ScrollArea::vertical().max_height((ctx.screen_rect().height()-255.).max(140.)).show(ui,|ui|{
@@ -183,11 +187,11 @@ impl Properties{
                     egui::Frame::new().fill(TILE).corner_radius(8).inner_margin(14).show(ui,|ui|{
                         ui.set_width(500.);
                             let mut row=|name:&str,value:String|{
-                                ui.horizontal(|ui|{
-                                    ui.add_sized([127.,25.],Label::new(RichText::new(name).color(MUTED)).halign(Align::Min));
-                                    ui.add_sized([350.,25.],Label::new(value.as_str()).halign(Align::Min).truncate().selectable(true)).on_hover_text(&value);
-                                });
-                                ui.separator();
+                                let (r,res)=ui.allocate_exact_size(vec2(500.,30.),Sense::hover());
+                                text(ui,r.left_center()+vec2(4.,0.),name,14.,MUTED,136.);
+                                text(ui,r.left_center()+vec2(152.,0.),&value,14.,INK,344.);
+                                res.on_hover_text(value);
+                                ui.painter().hline(r.x_range(),r.bottom(),Stroke::new(1.0_f32,EDGE));
                             };
                             row("Type",if meta.is_dir(){"File folder".into()}else{self.path.extension().unwrap_or_default().to_string_lossy().to_uppercase()+" file"});
                             row("Location",self.path.parent().unwrap_or(&self.path).display().to_string());
@@ -201,10 +205,18 @@ impl Properties{
                                 if let Ok(t)=d{row(label,chrono::DateTime::<chrono::Local>::from(t).format("%d %b %Y   %I:%M %p").to_string());}
                             }
                     });
-                    ui.add_space(10.);ui.strong("Attributes");
-                    ui.checkbox(&mut self.readonly,"Read-only");ui.checkbox(&mut self.hidden,"Hidden");
-                    if ui.button("Copy full location").clicked(){ctx.copy_text(self.path.display().to_string());}
-                    if meta.is_dir(){ui.weak("Applies to this folder only. Contents are unchanged.");}
+                    ui.add_space(9.);
+                    egui::Frame::new().fill(TILE).corner_radius(8).inner_margin(14).show(ui,|ui|{
+                        ui.set_width(500.);
+                        ui.horizontal(|ui|{
+                            ui.label("Attributes");ui.add_space(48.);
+                            ui.checkbox(&mut self.readonly,"Read-only");ui.add_space(10.);ui.checkbox(&mut self.hidden,"Hidden");
+                            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                                if ui.button("Copy path").clicked(){ctx.copy_text(self.path.display().to_string());}
+                            });
+                        });
+                        if meta.is_dir(){ui.weak("Applies to this folder only. Contents are unchanged.");}
+                    });
                 }else if self.tab==3{
                     if ui.button("Choose Orbit icon…").clicked()&&prefs.choose(&self.path,None){*thumbs=Thumbs::default();}
                     if ui.button("Restore Windows icon").clicked(){prefs.custom.remove(&self.path);}
@@ -219,8 +231,9 @@ impl Properties{
             if !self.error.is_empty(){ui.colored_label(RED,&self.error);}
             ui.separator();
             ui.horizontal(|ui|{
+                ui.add_space(225.);
                 for label in ["OK","Cancel","Apply"]{
-                    if ui.add_sized([100.,31.],Button::new(label).fill(if label=="OK"{SELECT}else{TILE})).clicked(){
+                    if ui.add_sized([100.,31.],Button::new(RichText::new(label).color(if label=="OK"{SURFACE}else{INK})).fill(if label=="OK"{ACCENT}else{TILE})).clicked(){
                         if label=="Cancel"{close=true;}else{
                             let old=self.path.clone();
                             match self.apply(){

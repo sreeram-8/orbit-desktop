@@ -24,34 +24,25 @@ impl BinView{
         self.selected.clear();self.anchor=None;self.key=Some(key);
     }
     pub fn show(&mut self,ui:&mut Ui,items:&[Deleted],job:&mut Option<Job<Vec<Deleted>>>)->bool{
-        let back=false;
+
         let busy=job.is_some();
         let wide=ui.available_width()>650.;
-        ui.add_space(5.);
-        ui.horizontal(|ui|{
-            ui.add_space(5.);
-            ui.label(RichText::new("\u{e74d}").size(22.).color(ACCENT));
-            ui.add_space(4.);
-            ui.label(RichText::new("Recycle Bin").size(21.).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                if tool(ui,"\u{e72c}","Refresh   F5",false,!busy)||(!busy&&ui.input(|i|i.key_pressed(Key::F5))){*job=Some(worker(||recycle(vec![])));}
-                let w=(ui.available_width()-8.).clamp(50.,252.);
-                ui.add_sized([w,32.],TextEdit::singleline(&mut self.query).hint_text("\u{e721}    Search deleted items").margin(vec2(9.,6.)));
-            });
-        });
         self.arrange(items);
-        ui.add_space(12.);
+        ui.add_space(2.);
         ui.horizontal(|ui|{
             let n=self.selected.len();
             if ui.add_enabled(n>0&&!busy,Button::new(format!("\u{e7a7}   Restore{}",if n>0{format!("  ({n})")}else{String::new()})).fill(if n>0{SELECT}else{TILE})).on_hover_text("Restore selection to original folders").clicked(){self.restore=true;}
             if ui.button(if n==self.order.len()&&n>0{"Clear selection"}else{"Select all"}).clicked()||(!ui.ctx().wants_keyboard_input()&&ui.input(|i|i.modifiers.ctrl&&i.key_pressed(Key::A))){
                 if n==self.order.len(){self.selected.clear();}else{self.selected=self.order.iter().copied().collect();}
             }
-            if busy{ui.spinner();}else{
-                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{ui.weak(format!("{} items  ",self.order.len()));});
-            }
+            if busy{ui.spinner();}else if wide{ui.add_space(8.);ui.weak(format!("{} items",self.order.len()));}
+            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                if tool(ui,"\u{e72c}","Refresh   F5",false,!busy)||(!busy&&ui.input(|i|i.key_pressed(Key::F5))){*job=Some(worker(||recycle(vec![])));}
+                let w=(ui.available_width()-6.).clamp(40.,240.);
+                ui.add_sized([w,30.],TextEdit::singleline(&mut self.query).hint_text(if wide{"\u{e721}    Search deleted items"}else{"Search"}).margin(vec2(8.,5.)));
+            });
         });
-        ui.add_space(9.);ui.separator();
+        ui.add_space(3.);ui.separator();
         let width=(ui.available_width()-14.).max(180.);
         let date=if wide{176.}else{0.};
         let size=if width>500.{92.}else{0.};
@@ -68,6 +59,7 @@ impl BinView{
             if res.clicked(){self.reverse=self.column==i&&!self.reverse;self.column=i;}
         }
         ui.separator();
+        self.arrange(items);
         if self.order.is_empty(){
             ui.add_space(ui.available_height()*0.23);
             ui.vertical_centered(|ui|{
@@ -76,7 +68,7 @@ impl BinView{
                 ui.heading(if busy{"Loading deleted items…"}else if items.is_empty(){"Your Recycle Bin is empty"}else{"No matching items"});
             });
         }else{
-            let height=if wide{44.}else{62.};
+            let height=if wide{40.}else{62.};
             ScrollArea::vertical().auto_shrink([false,false]).id_salt(("deleted",&self.key)).show_rows(ui,height,self.order.len(),|ui,range|{
                 for n in range{
                     let i=self.order[n];let item=&items[i];
@@ -124,7 +116,7 @@ impl BinView{
             });
             if dialog.should_close(){self.restore=false;}
         }
-        back
+        ui.input(|i|i.modifiers.alt&&i.key_pressed(Key::ArrowLeft))
     }
 }
 #[cfg(test)]

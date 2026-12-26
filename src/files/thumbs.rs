@@ -75,7 +75,7 @@ impl Thumbs {
                 ui.ctx().request_repaint_after(Duration::from_millis(35));
             }
         }
-        if matches!(kind,"Folder"|"LNK"|"EXE"|"ICO"|"URL"|"HTML"|"HTM"){
+        if size>=40.||matches!(kind,"Folder"|"LNK"|"EXE"|"ICO"|"URL"|"HTML"|"HTM"){
             if let Some(value)=self.native.get(file){
                 if let Some(tex)=value{
                     egui::Image::new(tex).corner_radius((size*0.14).min(18.) as u8).paint_at(ui,Rect::from_center_size(at,Vec2::splat(size)));

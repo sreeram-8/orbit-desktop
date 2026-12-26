@@ -14,6 +14,7 @@ fn files_preview(){
     }
     app.drives.push(Drive{path:r"C:\".into(),label:"Windows (C:)".into(),free:143<<30,total:512<<30});
     app.extra.sample_bin();
+    ctx.style_mut(|s|s.visuals.hyperlink_color=ACCENT);
     let mut atlas=HashMap::<TextureId,ColorImage>::new();
     fs::create_dir_all("previews").unwrap();
     for name in ["bin","home","settings","properties","folder"]{
