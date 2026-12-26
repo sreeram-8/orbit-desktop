@@ -204,9 +204,9 @@ fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons,prefs:&Preferences,thumbs:&mut Th
     let count=visible.len();
     let total:u64=t.selected.iter().map(|i|t.entries[*i].size).sum();
     let h=(ui.available_height()-33.).max(40.);
-    let tile=if mode==Photos{94.+step*24.}else{40.+step*16.};
+    let tile=if mode==Photos{112.+step*24.}else{64.+step*24.};
     let (min_width,row_h)=match mode{
-        Grid|Photos=>(tile+54.,tile+52.),
+        Grid|Photos=>(tile+42.,tile+58.),
         Cards=>(226.+step*18.,58.+step*8.),
         Columns=>(170.+step*20.,22.+step*5.),
         List=>(width.max(1.),22.+step*5.),
@@ -249,9 +249,14 @@ fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons,prefs:&Preferences,thumbs:&mut Th
             };
             if matches!(mode,Grid|Photos) {
                 thumbs.draw(ui,prefs,icons,e,r.center_top()+vec2(0.,tile*0.5+5.),tile);
-                let label=ui.painter().layout(label_name.to_owned(),FontId::proportional(13.),INK,cell_width-10.);
+                let mut job=egui::text::LayoutJob::simple(label_name.to_owned(),FontId::proportional(13.),INK,cell_width-10.);
+                job.wrap.max_rows=2;
+                job.wrap.break_anywhere=true;
+                job.wrap.overflow_character=Some('…');
+                job.halign=Align::Center;
+                let label=ui.painter().layout_job(job);
                 ui.painter().with_clip_rect(ui.clip_rect().intersect(r)).galley(
-                    r.center_top()+vec2(-label.size().x/2.,tile+10.),label,INK);
+                    r.center_top()+vec2(0.,tile+12.),label,INK);
             }else if mode!=Details{
                 let size=row_h-if mode==Cards{18.}else{6.};
                 let at=r.left_center()+vec2(size+14.,0.);

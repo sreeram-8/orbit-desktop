@@ -21,7 +21,7 @@ fn decode(path:PathBuf)->Result<ColorImage,String>{
     limits.max_image_height=Some(10000);
     limits.max_image_width=Some(10000);
     reader.limits(limits);
-    let pic=reader.decode().map_err(|e|e.to_string())?.thumbnail(120,120).into_rgba8();
+    let pic=reader.decode().map_err(|e|e.to_string())?.thumbnail(256,256).into_rgba8();
     Ok(ColorImage::from_rgba_unmultiplied([pic.width() as usize,pic.height() as usize],pic.as_raw()))
 }
 
@@ -30,7 +30,7 @@ impl Thumbs {
         for i in (0..self.shell_jobs.len()).rev(){
             if let Some(done)=poll(&mut self.shell_jobs[i].1){
                 let (path,_)=self.shell_jobs.swap_remove(i);
-                if self.native_order.len()>=512{
+                if self.native_order.len()>=256{
                     if let Some(key)=self.native_order.pop_front(){self.native.remove(&key);}
                 }
                 self.native_order.push_back(path.clone());
@@ -73,7 +73,7 @@ impl Thumbs {
                 ui.ctx().request_repaint_after(Duration::from_millis(35));
             }
         }
-        if matches!(kind,"Folder"|"LNK"|"EXE"|"ICO"){
+        if matches!(kind,"Folder"|"LNK"|"EXE"|"ICO"|"URL"|"HTML"|"HTM"){
             if let Some(value)=self.native.get(file){
                 if let Some(tex)=value{
                     ui.painter().image(tex.id(),Rect::from_center_size(at,Vec2::splat(size)),
@@ -84,7 +84,7 @@ impl Thumbs {
                 let ctx=ui.ctx().clone();
                 let path=file.clone();
                 self.shell_jobs.push((file.clone(),Some(worker(move||
-                    crate::icon::load(&ctx,&path).ok_or_else(||"No Windows icon".into())
+                    crate::icon::file_art(&ctx,&path).ok_or_else(||"No Windows icon".into())
                 ))));
                 ui.ctx().request_repaint_after(Duration::from_millis(35));
             }

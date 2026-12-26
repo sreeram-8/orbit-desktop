@@ -20,8 +20,14 @@ jobs:
           cache-on-failure: true
       - name: Compile Windows x64 on the hosted runner
         run: cargo build --release --target x86_64-pc-windows-msvc
-      - name: Measure file list filtering and validate sorting on synthetic data
-        run: cargo test --release --target x86_64-pc-windows-msvc -- --nocapture
+      - name: Check Windows icons, file filtering and sorting
+        run: |
+          $env:ORBIT_TEST_LINK = Join-Path $env:RUNNER_TEMP 'Orbit icon check.lnk'
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:ORBIT_TEST_LINK)
+          $link.TargetPath = "$env:WINDIR\explorer.exe"
+          $link.IconLocation = "$env:WINDIR\explorer.exe,0"
+          $link.Save()
+          cargo test --release --target x86_64-pc-windows-msvc -- --nocapture
       - name: Add Orbit to the Windows bundle
         run: |
           New-Item -ItemType Directory bundle | Out-Null
