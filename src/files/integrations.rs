@@ -37,7 +37,45 @@ ConvertTo-Json -Compress -InputObject @{pins=$pins;linux=$linux;cloud=$cloud;net
 
 #[derive(Deserialize)]
 pub struct Deleted{pub folder:bool,pub timestamp:i64,pub bytes:u64,pub name:String,pub origin:String,pub date:String,pub size:String,pub id:PathBuf}
+// Read via the current user's Windows Shell namespace, never the raw bin directories.
 pub fn recycle(restore:Vec<PathBuf>)->Result<Vec<Deleted>,String>{
+    if !restore.is_empty(){
+        // Only use the alternate reader before an operation. Never retry a partial restore.
+        let listed=trash::os_limited::list().map_err(|e|e.to_string())?;
+        let ids:BTreeSet<_>=restore.iter().cloned().collect();
+        let selected:Vec<_>=listed.into_iter().filter(|e|ids.contains(Path::new(&e.id))).collect();
+        if selected.len()!=ids.len(){return shell_recycle(restore);}
+        for item in &selected{
+            let target=item.original_parent.join(&item.name);
+            if target.try_exists().map_err(|e|e.to_string())?{
+                return Err(format!("{} already exists. Rename it before restoring.",target.display()));
+            }
+        }
+        trash::os_limited::restore_all(selected).map_err(|e|format!("Restore failed. Refresh to check which items remain. {e}"))?;
+    }
+    native_rows().or_else(|_|shell_recycle(Vec::new()))
+}
+
+fn native_rows()->Result<Vec<Deleted>,String>{
+    let items=trash::os_limited::list().map_err(|e|e.to_string())?;
+    Ok(items.into_iter().map(|item|{
+        let id=PathBuf::from(&item.id);
+        let info=if id.is_absolute(){fs::symlink_metadata(&id).ok()}else{None};
+        let (folder,bytes)=if let Some(meta)=info{(meta.is_dir(),meta.len())}
+            else{match trash::os_limited::metadata(&item).map(|m|m.size){
+                Ok(trash::TrashItemSize::Bytes(n))=>(false,n),
+                Ok(trash::TrashItemSize::Entries(_))=>(true,0),
+                _=>(false,0),
+            }};
+        let timestamp=item.time_deleted;
+        let date=chrono::DateTime::from_timestamp(timestamp,0).filter(|_|timestamp>0)
+            .map(|d|d.with_timezone(&chrono::Local).format("%d %b %Y, %H:%M").to_string()).unwrap_or_default();
+        Deleted{folder,timestamp,bytes,name:item.name.to_string_lossy().into_owned(),
+            origin:item.original_parent.display().to_string(),date,
+            size:if folder{"—".into()}else{crate::bytes(bytes)},id}
+    }).collect())
+}
+fn shell_recycle(restore:Vec<PathBuf>)->Result<Vec<Deleted>,String>{
     let data=shell(r#"
 $b=(New-Object -ComObject Shell.Application).Namespace(10)
 if(!$b){throw 'Recycle Bin unavailable'}
@@ -172,5 +210,20 @@ mod tests{
     #[test]
     fn discover_windows_locations(){
         let _=locations().unwrap();
+    }
+}
+#[cfg(test)]
+#[test]
+fn time_native_bin_read(){
+    let start=std::time::Instant::now();
+    let rows=native_rows().unwrap();
+    let native=start.elapsed();
+    let start=std::time::Instant::now();
+    let legacy=shell_recycle(vec![]).unwrap();
+    let message=format!("Hosted Windows bin read ({} native, {} legacy items): native {:.1} ms, PowerShell {:.1} ms. Runner only.",rows.len(),legacy.len(),native.as_secs_f64()*1000.,start.elapsed().as_secs_f64()*1000.);
+    println!("{message}");
+    if let Ok(path)=env::var("GITHUB_STEP_SUMMARY"){
+        use std::io::Write;
+        writeln!(fs::OpenOptions::new().append(true).open(path).unwrap(),"{message}").unwrap();
     }
 }

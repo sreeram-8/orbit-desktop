@@ -1,6 +1,7 @@
 use super::*;
 use std::{collections::BTreeSet, fs, path::{Path,PathBuf}};
 mod data;
+mod remote;
 mod bin;
 #[cfg(test)] mod visual_test;
 mod workspace;
@@ -25,7 +26,7 @@ struct Place {name:String,icon:&'static str,path:PathBuf}
 #[derive(Default)]
 struct Tab {
     path:PathBuf, back:Vec<PathBuf>, forward:Vec<PathBuf>,
-    entries:Vec<Entry>, rows:Vec<usize>, scan:Option<Job<Vec<Entry>>>, error:String,
+    stream:remote::Stream,entries:Vec<Entry>, rows:Vec<usize>, scan:Option<Job<Vec<Entry>>>, error:String,
     selected:BTreeSet<usize>, anchor:Option<usize>, reveal:Option<usize>,
     search:Option<Walk>, deep:bool, summary:String, hidden:bool, pending:Option<std::time::Instant>,
     query:String, sort:usize, reverse:bool, edit:Option<String>, generation:u64,
@@ -47,11 +48,15 @@ impl Tab {
         self.error.clear();
         let dir=self.path.clone();
         let (sort,reverse)=(self.sort,self.reverse);
-        self.scan=if self.home(){None}else{Some(worker(move||scan(dir).map(|list|sorted(list,sort,reverse))))};
+        self.stream.stop();
+        self.scan=if self.home(){None}else if workspace::remote(&dir){
+            self.entries=self.stream.cached(&dir);self.filter();
+            Some(self.stream.start(dir,sort,reverse))
+        }else{Some(worker(move||scan(dir).map(|list|sorted(list,sort,reverse))))};
     }
     fn find(&mut self){
         if self.home() || self.query.trim().is_empty() {return;}
-        self.scan=None;
+        self.scan=None;self.stream.stop();
         self.entries.clear();self.rows.clear();
         self.error.clear();
         self.summary.clear();
@@ -204,7 +209,13 @@ fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons,prefs:&Preferences,thumbs:&mut Th
     }
     if !t.summary.is_empty(){ui.weak(&t.summary);}
     if !t.error.is_empty(){ui.colored_label(RED,&t.error);}
-    if t.scan.is_some()||t.pending.is_some(){ui.spinner();return None;}
+    if t.scan.is_some()||t.pending.is_some(){
+        ui.horizontal(|ui|{
+            ui.spinner();
+            ui.weak(if t.entries.is_empty(){"Loading folder…"}else{"Refreshing folder preview…"});
+        });
+        if t.entries.is_empty(){return None;}
+    }
     let visible=&t.rows;
     if visible.is_empty()&&t.error.is_empty(){ui.add_space(40.);ui.vertical_centered(|ui|{ui.weak(if t.query.is_empty(){"This folder is empty"}else{"No matching items"});});}
     let count=visible.len();
@@ -707,7 +718,7 @@ impl eframe::App for Files {
                 if let Some(p)=self.pins.iter_mut().find(|p|**p==from){*p=to;let _=walk::save_pins(&self.pins);}
             }
             self.message=result.err().unwrap_or_default();
-            for tab in &mut self.tabs{tab.load();}
+            for tab in &mut self.tabs{tab.stream=remote::Stream::default();tab.load();}
             self.preview_path=None;
             self.disks=Some(worker(drives));
         }
@@ -732,11 +743,26 @@ impl eframe::App for Files {
                 }
             }
             if let Some(r)=poll(&mut t.scan){
-                match r{Ok(list)=>{t.entries=list;t.filter();}Err(e)=>t.error=e}
+                t.stream.stop();
+                let selected=t.paths();
+                t.selected.clear();t.anchor=None;t.reveal=None;
+                match r{
+                    Ok(list)=>{
+                        if workspace::remote(&t.path)&&!t.deep{t.stream.remember(&t.path,&list);}
+                        t.entries=list;t.filter();
+                        if !selected.is_empty(){
+                            let keep:BTreeSet<_>=selected.into_iter().collect();
+                            t.selected=t.rows.iter().copied().filter(|&i|keep.contains(&t.entries[i].path)).collect();
+                        }
+                    }
+                    Err(e)=>{t.entries.clear();t.rows.clear();t.error=e;}
+                }
+            }else if t.entries.is_empty()&&t.scan.is_some(){
+                if let Some(first)=t.stream.first(){t.entries=first;t.filter();}
             }
         }
         if self.disks.is_some()||self.work.is_some()||self.tabs.iter().any(|t|t.scan.is_some()||t.search.is_some()){
-            ctx.request_repaint_after(Duration::from_millis(65));
+            ctx.request_repaint_after(Duration::from_millis(18));
         }
         self.keys(ctx);
         self.paint(ctx);
@@ -902,7 +928,7 @@ impl Files{
         });
         if let Some(p)=&mut self.extra.props{
             let (close,changed)=p.show(ctx,&mut self.prefs,&mut self.thumbs,&mut self.icons);
-            if changed{for t in &mut self.tabs{t.load();}}
+            if changed{for t in &mut self.tabs{t.stream=remote::Stream::default();t.load();}}
             if close{self.extra.props=None;}
         }
         if self.settings{
