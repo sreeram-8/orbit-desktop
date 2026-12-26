@@ -20,7 +20,9 @@ pub fn poll<T>(job: &mut Option<Job<T>>) -> Option<Result<T,String>> {
     Some(result)
 }
 
+#[derive(Clone)]
 pub struct Entry {
+    pub folded:String,
     pub name: String, pub path: PathBuf, pub folder: bool, pub size: u64,
     pub date: Option<SystemTime>, pub kind: String,
 }
@@ -39,7 +41,8 @@ pub fn scan(path:PathBuf) -> Result<Vec<Entry>,String> {
         let kind = if folder { "Folder".to_string() } else {
             path.extension().map(|s|s.to_string_lossy().to_uppercase()).unwrap_or_else(||"File".into())
         };
-        list.push(Entry {path,folder,kind,name:item.file_name().to_string_lossy().into_owned(),
+        let name=item.file_name().to_string_lossy().into_owned();
+        list.push(Entry {path,folder,kind,folded:name.to_lowercase(),name,
             date:meta.as_ref().and_then(|m|m.modified().ok()),size:meta.map_or(0,|m|m.len())});
     }
     Ok(list)
@@ -122,5 +125,78 @@ impl Prompt {
         let target=if self.action=="Rename" {path.with_file_name(name)} else {path.join(name)};
         if target.try_exists().map_err(|e|e.to_string())? {return Err("That name already exists".into());}
         if self.action=="Rename" {fs::rename(path,target)} else {fs::create_dir(target)}.map_err(|e|e.to_string())
+    }
+}
+
+pub fn sorted(mut list:Vec<Entry>,column:usize,reverse:bool)->Vec<Entry>{
+    list.sort_unstable_by(|a,b|{
+        b.folder.cmp(&a.folder).then_with(||{
+            let order=match column{
+                1=>b.date.cmp(&a.date),
+                2=>a.kind.cmp(&b.kind),
+                3=>b.size.cmp(&a.size),
+                _=>std::cmp::Ordering::Equal,
+            }.then_with(||a.folded.cmp(&b.folded)).then_with(||a.path.cmp(&b.path));
+            if reverse{order.reverse()}else{order}
+        })
+    });
+    list
+}
+
+pub fn matching(entries:&[Entry],folded_query:&str)->Vec<usize>{
+    if folded_query.is_empty(){return (0..entries.len()).collect();}
+    entries.iter().enumerate().filter_map(|(i,e)|e.folded.contains(folded_query).then_some(i)).collect()
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use std::time::Instant;
+
+    fn file(i:u64)->Entry{
+        let name=format!("Report {i:06}.txt");
+        Entry{folded:name.to_lowercase(),path:PathBuf::from(&name),name,folder:false,
+            size:i,date:None,kind:"TXT".into()}
+    }
+
+    #[test]
+    fn folder_first_and_sort_directions(){
+        let mut dir=file(3);dir.folder=true;
+        let entries=sorted(vec![file(1),dir,file(2)],3,false);
+        assert!(entries[0].folder);
+        assert_eq!(entries[1].size,2);
+        let entries=sorted(entries,3,true);
+        assert!(entries[0].folder);
+        assert_eq!(entries[1].size,1);
+        assert_eq!(matching(&entries,"000002"),vec![2]);
+        assert!(matching(&entries,"no-match").is_empty());
+    }
+
+    #[test]
+    fn compare_filtering(){
+        // Same in-memory data and query as the 0.3.1 visible-row algorithm.
+        // Excludes disk, creation of folded names, GPU work and application startup.
+        let entries:Vec<_>=(0..100_000).map(file).collect();
+        let q="report 012";
+        let start=Instant::now();
+        let mut old=Vec::new();
+        for _ in 0..30 {
+            old=entries.iter().enumerate().filter_map(|(i,e)|
+                e.name.to_lowercase().contains(q).then_some(i)).collect::<Vec<_>>();
+            std::hint::black_box(&old);
+        }
+        let baseline=start.elapsed();
+        let start=Instant::now();
+        let cached=matching(&entries,q);
+        for _ in 1..30{std::hint::black_box(&cached);}
+        let updated=start.elapsed();
+        assert_eq!(cached,old);
+        assert_eq!(cached.len(),1000);
+        let report=format!("Orbit filter benchmark: 100000 synthetic entries, 30 redraws, 1000 matches. Old {:.3} ms, cached {:.3} ms. Excludes disk, startup, folded-name preparation and rendering.",baseline.as_secs_f64()*1000.,updated.as_secs_f64()*1000.);
+        println!("{report}");
+        if let Ok(path)=env::var("GITHUB_STEP_SUMMARY"){
+            use std::io::Write;
+            writeln!(fs::OpenOptions::new().append(true).create(true).open(path).unwrap(),"{report}").unwrap();
+        }
     }
 }

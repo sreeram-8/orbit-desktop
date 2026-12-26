@@ -56,7 +56,7 @@ impl Walk {
                             let kind=if meta.is_dir(){"Folder".into()}else{
                                 path.extension().map(|s|s.to_string_lossy().to_uppercase()).unwrap_or_else(||"File".into())
                             };
-                            report.matches.push(Entry{path,name,kind,folder:meta.is_dir(),size:meta.len(),date:meta.modified().ok()});
+                            report.matches.push(Entry{path,folded:name.to_lowercase(),name,kind,folder:meta.is_dir(),size:meta.len(),date:meta.modified().ok()});
                             if report.matches.len()>=10_000 {report.limited=true;return Ok(report);}
                         }
                     }
