@@ -132,7 +132,7 @@ pub fn home(ui:&mut Ui,places:&[Place],pins:&[PathBuf],drives:&[Drive],prefs:&mu
                 if res.hovered(){ui.painter().rect_filled(r,4,TILE);}
                 shell(ui,icons,&format!("drive:{}",drive.path.display()),Some(&drive.path),r.left_center()+vec2(27.,0.),40.);
                 let name=drive.path.display().to_string();
-                text(ui,r.min+vec2(56.,14.),&format!("Drive ({})",name.trim_end_matches('\\')),14.,INK,r.width()-60.);
+                text(ui,r.min+vec2(56.,14.),&drive.label,14.,INK,r.width()-60.);
                 meter(ui,Rect::from_min_size(r.min+vec2(56.,31.),vec2(r.width()-76.,9.)),drive);
                 if drive.total>0 {text(ui,r.min+vec2(56.,53.),&format!("{} free of {}",bytes(drive.free),bytes(drive.total)),13.,MUTED,r.width()-60.);}
                 if res.clicked(){go=Some(drive.path.clone());}

@@ -304,7 +304,7 @@ fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons,prefs:&Preferences,thumbs:&mut Th
 }
 
 pub struct Files {
-    extra:Extras,
+    renamed:Option<(PathBuf,PathBuf)>,extra:Extras,
     prefs:Preferences,saved:Preferences,settings:bool,thumbs:Thumbs,glass_applied:Option<bool>,glass_ok:bool,
     icons:Icons,pins:Vec<PathBuf>,closed:Vec<PathBuf>,size_job:Option<Walk>,
     tabs:Vec<Tab>,active:usize,other:Option<usize>,places:Vec<Place>,drives:Vec<Drive>,
@@ -340,7 +340,7 @@ impl Files {
         }
         let active=if resume{prefs.active.min(tabs.len()-1)}else{0};
         let other=prefs.split.filter(|&i|resume&&i!=active&&i<tabs.len());
-        Self{extra:Extras::start(),saved:prefs.clone(),preview:prefs.preview,prefs,settings:false,thumbs:Thumbs::default(),
+        Self{renamed:None,extra:Extras::start(),saved:prefs.clone(),preview:prefs.preview,prefs,settings:false,thumbs:Thumbs::default(),
             glass_applied:None,glass_ok:false,icons:Icons::new(),pins:walk::pins(),closed:Vec::new(),size_job:None,tabs,active,other,places,drives:vec![],disks:Some(worker(drives)),
             clip:vec![],cut:false,work:None,prompt:None,message:String::new(),
             preview_path:None,loading:None,texture:None,description:String::new()}
@@ -682,6 +682,11 @@ impl eframe::App for Files {
         if ctx.input(|i|i.key_pressed(Key::F5)){self.icons.clear();self.thumbs=Thumbs::default();self.preview_path=None;}
         if let Some(Ok(d))=poll(&mut self.disks){self.drives=d;}
         if let Some(result)=poll(&mut self.work){
+            if let Some((from,to))=self.renamed.take().filter(|_|result.is_ok()){
+                if let Some(t)=self.prefs.tags.remove(&from){self.prefs.tags.insert(to.clone(),t);}
+                if let Some(i)=self.prefs.custom.remove(&from){self.prefs.custom.insert(to.clone(),i);}
+                if let Some(p)=self.pins.iter_mut().find(|p|**p==from){*p=to;let _=walk::save_pins(&self.pins);}
+            }
             self.message=result.err().unwrap_or_default();
             for tab in &mut self.tabs{tab.load();}
             self.preview_path=None;
@@ -789,7 +794,7 @@ impl eframe::App for Files {
                 });
                 CollapsingHeader::new("Drives").default_open(true).show(ui,|ui|{
                     for d in &self.drives{
-                        if place(ui,&format!("Drive ({})",d.path.display()),"\u{eda2}",tab.path==d.path,None){go=Some(d.path.clone());}
+                        if place(ui,&d.label,"\u{eda2}",tab.path==d.path,None){go=Some(d.path.clone());}
                         let (r,_)=ui.allocate_exact_size(vec2(ui.available_width(),5.),Sense::hover());
                         meter(ui,Rect::from_min_max(r.min+vec2(38.,0.),r.max-vec2(9.,2.)),d);
                     }
@@ -924,6 +929,7 @@ impl eframe::App for Files {
             if cancel||ctx.input(|i|i.key_pressed(Key::Escape)){self.prompt=None;}
             else if apply&&self.work.is_none(){
                 let prompt=self.prompt.take().unwrap();
+                if prompt.action=="Rename"{self.renamed=Some((prompt.paths[0].clone(),prompt.paths[0].with_file_name(prompt.name.trim())));}
                 self.work=Some(worker(move||prompt.apply()));
             }
         }

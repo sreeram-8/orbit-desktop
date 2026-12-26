@@ -11,17 +11,27 @@ Download an artifact from the [latest successful Windows build](https://github.c
 
 ## Appearance and performance
 
-The gear or Ctrl+, opens Files settings. Liquid glass requests the desktop acrylic effect on supported Windows 11 systems, with a solid fallback and an adjustable tint. The result depends on Windows transparency preferences, graphics drivers and desktop composition. Settings can also reopen up to 24 tabs and a split view, show the preview panel, and enable thumbnails. Preferences live in %LOCALAPPDATA%\Orbit Desktop\files-settings.json. With multiple windows, the last one to save a change wins.
+Open Settings at the bottom of the sidebar or press Ctrl+comma. Liquid glass requests the desktop acrylic effect on supported Windows 11 systems, with a solid fallback and an adjustable tint. The result depends on Windows transparency preferences, graphics drivers and desktop composition. Settings can also reopen up to 24 tabs and a split view, show the preview panel, and enable thumbnails. Preferences live in %LOCALAPPDATA%\Orbit Desktop\files-settings.json. With multiple windows, the last one to save a change wins.
 
 Right-click an item to choose an ICO, PNG, JPEG, WebP or BMP. You can apply an icon to a single absolute path or a file extension. Choose a local image and keep it in place. Files stores the path only. A moved or renamed item needs a new assignment. Reset individual assignments in Settings. These are Orbit-only changes.
 
 Use View → Photos or Grid for image thumbnails. Loading is limited to two jobs at a time and 256 cached images. Unsupported or oversized images use the Windows type icon. F5 clears the thumbnail cache. Sorting runs on workers and the filtered row list is reused between redraws. The hosted Windows tests compare the previous and current filtering algorithms on synthetic data, not end-to-end speed or competitor performance.
 
+## Windows locations and actions
+
+The sidebar includes Explorer Quick access alongside Orbit pins. Settings → General refreshes the list. Orbit reads the shell's filesystem folders and filters English “Pin to Quick access” commands. Localized systems can show frequent folders too. Orbit pins stay independent. Cloud and Linux lists registered OneDrive accounts and WSL distributions. Network lists mapped drives and accepts UNC share paths.
+
+Recycle Bin supports filtering and restoring one item at a time. Refresh after resolving Windows conflict prompts. Windows PowerShell and Shell automation are used for location discovery, recycling history, restore and ZIP creation. No execution policy changes are needed. System restrictions on scripting can limit these features.
+
+Use Tags on the right-click menu to assign a colour to the selection. Tags reference local paths. Moving items can leave stale tags. Use Alt+Enter for Properties. Security and Sharing open the Windows property sheet for advanced edits. Show more options uses the Windows context menu for the first selected item. Share and Open with depend on available shell handlers.
+
+ZIP creation rejects reparse points, including some cloud folders. Image conversion exports one supported image to PNG, JPEG, BMP or WebP. Select a new output name for either command.
+
 ## Working in Files
 
 Home shows personal folders, Quick access pins and drive capacity. Right-click a folder to pin it. Pins persist in %LOCALAPPDATA%\Orbit Desktop\pins.txt. Quick access uses Windows folder icons and supports right-click icon overrides. View offers Details, List, Cards, Grid, Photos and compact Columns with five sizes. Adaptive layout uses List in narrow panes. Shelf shows the current Orbit copy or cut selection. Click a breadcrumb to navigate or press Ctrl+L to type an absolute folder path. Click a column to sort and click again to reverse. Double-click to open. Ctrl and Shift support multiple selection.
 
-Ctrl+F filters this folder as you type. Press Enter to search subfolders by name, or click the magnifier. Combine words in any order with `ext:jpg,png`, `*.pdf`, `kind:folder`, `kind:file` or exclusions like `-draft`. Editing a recursive query restarts it after a short pause. Stop cancels the scan. Right-click a match to open its location in another tab. Recursive search stops at 10,000 matches. Recursive searches and folder-size scans skip inaccessible entries and reparse points, including junctions and some cloud files. Reported sizes sum file lengths rather than space allocated on disk.
+Ctrl+F filters this folder as you type. Press Enter to search subfolders by name, or click the magnifier. Combine words in any order with `ext:jpg,png`, `*.pdf`, `kind:folder`, `kind:file` or exclusions like `-draft`. Editing a recursive query restarts it after a short pause. Stop cancels the scan. Right-click a match to open its location in another tab. Recursive search stops at 10,000 matches. Recursive searches and folder-size scans skip inaccessible entries and reparse points, including junctions and some cloud files. Preview reports logical file lengths. Properties also estimates space on disk using Windows compressed sizes with a file-length fallback.
 
 | Shortcut | Action |
 | --- | --- |

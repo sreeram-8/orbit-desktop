@@ -49,13 +49,18 @@ pub fn scan(path:PathBuf) -> Result<Vec<Entry>,String> {
     Ok(list)
 }
 
-pub struct Drive {pub path:PathBuf, pub free:u64,pub total:u64}
+pub struct Drive {pub label:String,pub path:PathBuf, pub free:u64,pub total:u64}
 pub fn drives() -> Result<Vec<Drive>,String> {
     Ok(win::drives().into_iter().map(|path| {
         let wide:Vec<_>=path.as_os_str().encode_wide().chain([0]).collect();
         let (mut free,mut total)=(0,0);
         unsafe { GetDiskFreeSpaceExW(wide.as_ptr(),&mut free,&mut total,std::ptr::null_mut()); }
-        Drive{path,free,total}
+        let mut buf=[0u16;261];
+        let ok=unsafe{windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW(wide.as_ptr(),buf.as_mut_ptr(),261,std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null_mut(),0)};
+        let n=buf.iter().position(|&v|v==0).unwrap_or(buf.len());
+        let volume=if ok==0||n==0{"Drive".to_string()}else{String::from_utf16_lossy(&buf[..n])};
+        let label=format!("{volume} ({})",path.to_string_lossy().trim_end_matches('\\'));
+        Drive{path,free,total,label}
     }).collect())
 }
 

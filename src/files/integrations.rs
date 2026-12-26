@@ -20,9 +20,10 @@ pub fn locations()->Result<Locations,String>{
     let data=shell(r#"
 $s=New-Object -ComObject Shell.Application
 $q=$s.Namespace('shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}')
-$pins=@(foreach($i in $q.Items()){
- if($i.IsFolder -and $i.IsFileSystem){
-  $verbs=@($i.Verbs() | ForEach-Object { $_.Name.Replace('&','') })
+if(!$q){$q=$s.Namespace('shell:Quick Access')}
+$pins=@(foreach($i in $(if($q){$q.Items()})){
+ if($i.IsFolder -and ($i.IsFileSystem -or $i.Path -match '^[a-z]:\\')){
+  $verbs=@($i.Verbs() | ForEach-Object { ([string]$_.Name).Replace('&','') })
   if(!($verbs -match '^Pin to (Quick access|Home)$')){[string]$i.Path}
  }
 })
@@ -44,7 +45,11 @@ if($p.Count){
  $item=$b.Items() | Where-Object {$_.Path -eq $p[0]} | Select-Object -First 1
  if(!$item){throw 'Item no longer available'}
  $item.InvokeVerb('undelete')
- Start-Sleep -Milliseconds 400
+ for($k=0;$k -lt 12;$k++){
+  Start-Sleep -Milliseconds 250
+  if(!($b.Items() | Where-Object {$_.Path -eq $p[0]})){break}
+ }
+ if($k -eq 12){throw 'Restore not confirmed. Check Windows prompts, then refresh.'}
 }
 $rows=@(foreach($i in $b.Items()){
  @{name=[string]$i.Name;origin=[string]$b.GetDetailsOf($i,1);date=[string]$b.GetDetailsOf($i,2);size=[string]$b.GetDetailsOf($i,3);id=[string]$i.Path}
@@ -54,7 +59,8 @@ ConvertTo-Json -Compress -InputObject $rows
     serde_json::from_str(&data).map_err(|e|e.to_string())
 }
 pub fn compress(mut paths:Vec<PathBuf>,out:PathBuf)->Result<(),String>{
-    if out.exists()||paths.iter().any(|p|out.starts_with(p)){return Err("Choose a new ZIP outside the source folder".into());}
+    let parent=out.parent().ok_or("Choose a destination folder")?.canonicalize().map_err(|e|e.to_string())?;
+    if paths.is_empty()||out.exists()||paths.iter().any(|p|out.starts_with(p)||p.canonicalize().is_ok_and(|src|parent.starts_with(src))){return Err("Choose a new ZIP outside the source folder".into());}
     paths.insert(0,out);
     shell(r#"
 Add-Type -AssemblyName System.IO.Compression
@@ -98,7 +104,7 @@ pub fn native(path:&Path,verb:Option<&str>)->Result<(),String>{
             let popup=CreatePopupMenu()?;
             let owner=GetForegroundWindow();
             let result=(||{
-                menu.QueryContextMenu(popup,0,1,0x7fff,0).ok()?;
+                menu.QueryContextMenu(popup,0,1,0x7fff,0)?;
                 let mut info=CMINVOKECOMMANDINFO::default();
                 info.cbSize=std::mem::size_of_val(&info) as u32;
                 info.hwnd=owner;info.nShow=1;
@@ -119,5 +125,42 @@ pub fn native(path:&Path,verb:Option<&str>)->Result<(),String>{
         })();
         if initialized{CoUninitialize();}
         result.map_err(|e|format!("Windows action unavailable. {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn tags_and_legacy_settings(){
+        let mut prefs:Preferences=serde_json::from_str(r#"{"size":4,"restore":true}"#).unwrap();
+        assert!(prefs.explorer&&prefs.restore);
+        assert_eq!(prefs.size,4);
+        let path=PathBuf::from(r"C:\Orbit sample\blue.txt");
+        prefs.tags.insert(path.clone(),4);
+        let decoded:Preferences=serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert_eq!(decoded.tags[&path],4);
+    }
+    #[test]
+    fn archive_and_convert_keep_originals(){
+        let tmp=env::temp_dir().join(format!("orbit-export-{}",std::process::id()));
+        fs::create_dir(&tmp).unwrap();
+        let input=tmp.join("test [1] & 'two'.png");
+        let output=tmp.join("converted.bmp");
+        let archive=tmp.join("sample.zip");
+        image::RgbImage::new(12,8).save(&input).unwrap();
+        convert(input.clone(),output.clone(),image::ImageFormat::Bmp).unwrap();
+        assert_eq!(image::image_dimensions(&output).unwrap(),(12,8));
+        assert!(convert(input.clone(),output.clone(),image::ImageFormat::Bmp).is_err());
+        assert!(compress(vec![tmp.clone()],archive.clone()).is_err());
+        compress(vec![input.clone(),output.clone()],archive.clone()).unwrap();
+        assert!(fs::read(&archive).unwrap().starts_with(b"PK"));
+        assert!(compress(vec![input.clone()],archive.clone()).is_err());
+        for file in [input,output,archive]{fs::remove_file(file).unwrap();}
+        fs::remove_dir(tmp).unwrap();
+    }
+    #[test]
+    fn discover_windows_locations(){
+        let _=locations().unwrap();
     }
 }
