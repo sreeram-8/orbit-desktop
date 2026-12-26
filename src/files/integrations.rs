@@ -6,9 +6,9 @@ use serde::Deserialize;
 fn shell(code:&str,paths:&[PathBuf])->Result<String,String>{
     let exe=PathBuf::from(env::var_os("SystemRoot").ok_or("Missing Windows folder")?)
         .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-    let input=serde_json::to_string(paths).map_err(|e|e.to_string())?;
+    let input=serde_json::to_string(&serde_json::json!({"paths":paths})).map_err(|e|e.to_string())?;
     if input.len()>24000{return Err("Select fewer items at once".into());}
-    let script=format!("$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$p=@(ConvertFrom-Json -InputObject $env:ORBIT_INPUT);{code}");
+    let script=format!("$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$p=(ConvertFrom-Json -InputObject $env:ORBIT_INPUT).paths;{code}");
     let out=Command::new(exe).creation_flags(0x08000000).env("ORBIT_INPUT",input)
         .args(["-NoProfile","-NonInteractive","-STA","-Command",&script]).output().map_err(|e|e.to_string())?;
     if !out.status.success(){return Err(String::from_utf8_lossy(&out.stderr).chars().take(300).collect());}
@@ -158,6 +158,12 @@ mod tests{
         assert!(compress(vec![input.clone()],archive.clone()).is_err());
         for file in [input,output,archive]{fs::remove_file(file).unwrap();}
         fs::remove_dir(tmp).unwrap();
+    }
+    #[test]
+    fn shell_path_lists(){
+        assert_eq!(shell("$p.Count",&[]).unwrap(),"0");
+        let p=PathBuf::from(r"C:\Example [x] & $name\café.txt");
+        assert_eq!(shell("$p[0]",std::slice::from_ref(&p)).unwrap(),p.to_string_lossy());
     }
     #[test]
     fn discover_windows_locations(){
