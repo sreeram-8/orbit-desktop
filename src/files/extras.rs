@@ -7,7 +7,8 @@ pub const TAGS:[(&str,Color32);7]=[
 #[derive(Default)]
 pub struct Extras{
     pub locations:Locations,pub loading:Option<Job<Locations>>,
-    pub bin:Option<Job<Vec<Deleted>>>,deleted:Vec<Deleted>,pub page:Option<usize>,sort:usize,reverse:bool,
+    pub bin:Option<Job<Vec<Deleted>>>,deleted:Vec<Deleted>,pub page:Option<usize>,
+    pub(super) trash:super::bin::BinView,
     filter:String,network:String,pub options:usize,pub search:String,
     pub props:Option<Properties>,pub hide_side:bool,
 }
@@ -15,15 +16,19 @@ impl Extras{
     pub fn start()->Self{Self{loading:Some(worker(locations)),..Self::default()}}
     pub fn poll(&mut self,ctx:&Context,message:&mut String){
         if let Some(res)=poll(&mut self.loading){match res{Ok(l)=>self.locations=l,Err(e)=>*message=e}}
-        if let Some(res)=poll(&mut self.bin){match res{Ok(rows)=>self.deleted=rows,Err(e)=>*message=e}}
+        if let Some(res)=poll(&mut self.bin){match res{Ok(rows)=>{self.deleted=rows;self.trash.reset();},Err(e)=>*message=e}}
         if self.loading.is_some()||self.bin.is_some(){ctx.request_repaint_after(Duration::from_millis(90));}
     }
     pub fn open(&mut self,page:usize){
         self.page=Some(page);self.filter.clear();
-        if page==7&&self.bin.is_none(){self.bin=Some(worker(||recycle(None)));}
+        if page==7&&self.bin.is_none(){self.bin=Some(worker(||recycle(vec![])));}
     }
     pub fn page_ui(&mut self,ui:&mut Ui,prefs:&mut Preferences,tab:&mut Tab){
         let page=self.page.unwrap();
+        if page==7{
+            if self.trash.show(ui,&self.deleted,&mut self.bin){self.page=None;}
+            return;
+        }
         let filter_width=(ui.available_width()-240.).clamp(65.,240.);
         ui.horizontal(|ui|{
             if ui.button("←  Back").clicked(){self.page=None;}
@@ -32,44 +37,7 @@ impl Extras{
         });
         ui.separator();
         let q=self.filter.to_lowercase();
-        if page==7{
-            if self.bin.is_some(){ui.spinner();return;}
-            ui.horizontal(|ui|{
-                if ui.button("Refresh").clicked()||ui.input(|i|i.key_pressed(Key::F5)){self.open(7);}
-                ui.weak(format!("{} deleted items",self.deleted.len()));
-            });
-            let mut rows:Vec<_>=self.deleted.iter().filter(|r|r.name.to_lowercase().contains(&q)||r.origin.to_lowercase().contains(&q)).collect();
-            if self.sort>0{rows.sort_by_cached_key(|r|if self.sort==1{r.name.to_lowercase()}else{r.origin.to_lowercase()});}
-            if self.reverse{rows.reverse();}
-            let width=ui.available_width()-18.;
-            let date=if width>640.{160.}else{0.};
-            let size=if width>750.{82.}else{0.};
-            let name=(width-date-size-94.)*0.51;
-            let folder=width-date-size-name-94.;
-            let (head,_)=ui.allocate_exact_size(vec2(width,34.),Sense::hover());
-            ui.painter().rect_filled(head,6,TILE);
-            for (i,label,x,w) in [(1,"Name",0.,name),(2,"Original location",name,folder),(0,"Deleted",name+folder,date),(3,"Size",name+folder+date,size)]{
-                if w<=0.{continue;}
-                let rect=Rect::from_min_size(head.min+vec2(x,0.),vec2(w,34.));
-                text(ui,rect.left_center()+vec2(10.,0.),label,13.,if self.sort==i{ACCENT}else{MUTED},w-14.);
-                if i<3&&ui.interact(rect,ui.id().with(("sort",i)),Sense::click()).clicked(){self.reverse=self.sort==i&&!self.reverse;self.sort=i;}
-            }
-            if rows.is_empty(){ui.weak(if q.is_empty(){"Recycle Bin is empty"}else{"No matching items"});}
-            ScrollArea::vertical().auto_shrink([false,false]).show_rows(ui,43.,rows.len(),|ui,range|{
-                for i in range{
-                    let row=rows[i];
-                    let (r,res)=ui.allocate_exact_size(vec2(width,43.),Sense::hover());
-                    if res.hovered()||i%2==0{ui.painter().rect_filled(r,5,if res.hovered(){TILE}else{Color32::from_gray(34)});}
-                    for (s,x,w) in [(&row.name,0.,name),(&row.origin,name,folder),(&row.date,name+folder,date),(&row.size,name+folder+date,size)]{
-                        text(ui,r.left_center()+vec2(x+10.,0.),s,14.,if x==0.{INK}else{MUTED},w-16.);
-                    }
-                    res.on_hover_text(format!("{}\n{}\n{}   {}",row.name,row.origin,row.date,row.size));
-                    if ui.put(Rect::from_center_size(r.right_center()-vec2(46.,0.),vec2(78.,29.)),Button::new("Restore")).on_hover_text("Return to original folder").clicked()&&self.bin.is_none(){
-                        let id=row.id.clone();self.bin=Some(worker(move||recycle(Some(id))));
-                    }
-                }
-            });
-        }else if page==8{
+        if page==8{
             ui.label("Mapped drives and shared folders");
             ui.horizontal(|ui|{
                 ui.add(TextEdit::singleline(&mut self.network).hint_text(r"\\server\share").desired_width(300.));
@@ -142,16 +110,20 @@ pub fn menu(ui:&mut Ui,folder:bool,image:bool,cmd:&mut Option<Action>,extended:b
 }
 
 pub struct Properties{
+    load:Option<Job<(fs::Metadata,Option<u64>)>>,meta:Option<fs::Metadata>,allocation:Option<u64>,
     pub path:PathBuf,name:String,tab:usize,walk:Option<Walk>,report:Option<walk::Report>,
     error:String,readonly:bool,hidden:bool,original:(bool,bool),
 }
 impl Properties{
     pub fn new(path:PathBuf)->Self{
-        use std::os::windows::fs::MetadataExt;
-        let attr=path.metadata().map(|m|m.file_attributes()).unwrap_or(0);
-        let (readonly,hidden)=(attr&1!=0,attr&2!=0);
-        Self{name:title(&path),tab:0,walk:path.is_dir().then(||Walk::start(path.clone(),None)),report:None,
-            error:String::new(),readonly,hidden,original:(readonly,hidden),path}
+        let source=path.clone();
+        let load=Some(worker(move||{
+            let meta=source.metadata().map_err(|e|e.to_string())?;
+            let allocation=if meta.is_file(){walk::allocation(&source)}else{None};
+            Ok((meta,allocation))
+        }));
+        Self{load,meta:None,allocation:None,name:title(&path),tab:0,walk:None,report:None,
+            error:String::new(),readonly:false,hidden:false,original:(false,false),path}
     }
     fn apply(&mut self)->Result<(),String>{
         use windows_sys::Win32::Storage::FileSystem::*;
@@ -173,6 +145,20 @@ impl Properties{
         Ok(())
     }
     pub fn show(&mut self,ctx:&Context,prefs:&mut Preferences,thumbs:&mut Thumbs,icons:&mut Icons)->(bool,bool){
+        if let Some(res)=poll(&mut self.load){
+            match res{
+                Ok((meta,allocation))=>{
+                    use std::os::windows::fs::MetadataExt;
+                    let attr=meta.file_attributes();
+                    self.readonly=attr&1!=0;self.hidden=attr&2!=0;
+                    self.original=(self.readonly,self.hidden);
+                    if meta.is_dir(){self.walk=Some(Walk::start(self.path.clone(),None));}
+                    self.meta=Some(meta);self.allocation=allocation;
+                }
+                Err(e)=>self.error=e,
+            }
+        }
+        if self.load.is_some(){ctx.request_repaint_after(Duration::from_millis(40));}
         if let Some(res)=self.walk.as_mut().and_then(|w|poll(&mut w.job)){
             self.walk=None;match res{Ok(r)=>self.report=Some(r),Err(e)=>self.error=e}
         }
@@ -182,7 +168,7 @@ impl Properties{
             ui.set_width(550.);
             ui.heading(format!("{} — Properties",title(&self.path)));
             ui.add_space(10.);
-            let Ok(meta)=self.path.metadata() else{ui.label("Item unavailable");close=ui.button("Close").clicked();return;};
+            let Some(meta)=self.meta.as_ref() else{if self.load.is_some(){ui.spinner();}else{ui.label(&self.error);}close=ui.button("Close").clicked();return;};
             ui.horizontal(|ui|{
                 let (r,_)=ui.allocate_exact_size(Vec2::splat(48.),Sense::hover());
                 thumbs.item(ui,prefs,icons,&self.path,if meta.is_dir(){"Folder"}else{"EXE"},r.center(),46.);
@@ -198,8 +184,8 @@ impl Properties{
                         ui.set_width(500.);
                             let mut row=|name:&str,value:String|{
                                 ui.horizontal(|ui|{
-                                    ui.allocate_ui_with_layout(vec2(127.,25.),Layout::left_to_right(Align::Center),|ui|{ui.weak(name);});
-                                    ui.add_sized([350.,25.],Label::new(value.as_str()).truncate().selectable(true)).on_hover_text(&value);
+                                    ui.add_sized([127.,25.],Label::new(RichText::new(name).color(MUTED)).halign(Align::Min));
+                                    ui.add_sized([350.,25.],Label::new(value.as_str()).halign(Align::Min).truncate().selectable(true)).on_hover_text(&value);
                                 });
                                 ui.separator();
                             };
@@ -210,7 +196,7 @@ impl Properties{
                                 row("Size",size(r.bytes));row("Size on disk",size(r.allocated));
                                 row("Contains",format!("{} files, {} folders · {} skipped",r.files,r.folders,r.skipped));
                             }else if let Some(w)=&self.walk{row("Calculating",format!("{} items checked",w.visited()));}
-                            else{row("Size",size(meta.len()));if let Some(n)=walk::allocation(&self.path){row("Size on disk",size(n));}}
+                            else{row("Size",size(meta.len()));if let Some(n)=self.allocation{row("Size on disk",size(n));}}
                             for (label,d) in [("Created",meta.created()),("Modified",meta.modified()),("Accessed",meta.accessed())]{
                                 if let Ok(t)=d{row(label,chrono::DateTime::<chrono::Local>::from(t).format("%d %b %Y   %I:%M %p").to_string());}
                             }
@@ -263,7 +249,7 @@ mod tests{
         let mut state=Extras::default();
         state.page=Some(7);
         for i in 0..32{
-            state.deleted.push(Deleted{name:format!("sample-{i}.txt"),origin:"long path ".repeat(60),id:PathBuf::new(),size:"32 KB".into(),date:"26 December 2026".into()});
+            state.deleted.push(Deleted{folder:false,timestamp:0,bytes:0,name:format!("sample-{i}.txt"),origin:"long path ".repeat(60),id:PathBuf::new(),size:"32 KB".into(),date:"26 December 2026".into()});
         }
         let ctx=Context::default();
         let mut prefs=Preferences::default();
@@ -281,6 +267,15 @@ mod tests{
             let _=ctx.run(RawInput::default(),|ctx|{
                 CentralPanel::default().show(ctx,|ui|{prefs.panel(ui,true,&mut false,i);});
             });
+        }
+    }
+}
+#[cfg(test)]
+impl Extras{
+    pub fn sample_bin(&mut self){
+        self.page=Some(7);
+        for (n,(name,folder,size)) in [("Presentation draft.pptx","Documents","4.2 MB"),("Mountain trail.jpg","Pictures","813 KB"),("Release notes.txt","Desktop","14 KB"),("Old exports","Downloads","38 MB"),("Project budget.xlsx","Documents","192 KB"),("Field recording.wav","Music","27 MB"),("UI sketches.png","Pictures","2.6 MB"),("Reference.pdf","Downloads","508 KB"),("Archive.zip","Desktop","57 MB")].into_iter().enumerate(){
+            self.deleted.push(Deleted{folder:n==3,timestamp:10-n as i64,bytes:0,name:name.into(),origin:format!(r"C:\Users\Sample\{folder}"),date:format!("{} Dec 2026, 10:24",26-n/3),size:size.into(),id:name.into()});
         }
     }
 }

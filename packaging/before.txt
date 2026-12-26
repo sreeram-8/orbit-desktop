@@ -1,4 +1,4 @@
-Orbit Desktop 0.3.6  |  Files preview
+Orbit Desktop 0.3.7  |  Files preview
 
 Close older Orbit windows before updating. This installs Orbit Files, Dock and Tasks for your Windows account. Open Orbit Files directly from Start.
 

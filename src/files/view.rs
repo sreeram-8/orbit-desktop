@@ -30,15 +30,27 @@ pub fn setup(ctx:&Context){
         s.visuals.selection.bg_fill=SELECT;
         s.visuals.widgets.noninteractive.bg_stroke=Stroke::new(1.,EDGE);
         s.visuals.widgets.inactive.weak_bg_fill=TILE;
-        s.spacing.item_spacing=vec2(4.,3.);
+        s.spacing.item_spacing=vec2(6.,4.);
+        s.spacing.indent=8.;
+        s.spacing.interact_size.y=28.;
+        s.visuals.window_corner_radius=12.into();
+        s.visuals.window_stroke=Stroke::new(1.0_f32,EDGE);
+        s.visuals.widgets.inactive.corner_radius=7.into();
+        s.visuals.widgets.hovered.corner_radius=7.into();
+        s.visuals.widgets.active.corner_radius=7.into();
+        s.visuals.widgets.inactive.bg_stroke=Stroke::NONE;
+        s.visuals.widgets.hovered.bg_stroke=Stroke::NONE;
+        s.text_styles.insert(TextStyle::Button,FontId::proportional(14.));
         s.spacing.button_padding=vec2(8.,5.);
         s.text_styles.insert(TextStyle::Body,FontId::proportional(14.));
     });
 }
 pub fn text(ui:&Ui,p:Pos2,s:&str,sz:f32,color:Color32,width:f32){
     if width<=1. {return;}
-    let clip=Rect::from_min_size(p-vec2(0.,sz),vec2(width,sz*2.)).intersect(ui.clip_rect());
-    ui.painter().with_clip_rect(clip).text(p,Align2::LEFT_CENTER,s,FontId::proportional(sz),color);
+    let mut job=egui::text::LayoutJob::simple(s.to_owned(),FontId::proportional(sz),color,width);
+    job.wrap.max_rows=1;job.wrap.break_anywhere=true;job.wrap.overflow_character=Some('…');
+    let galley=ui.painter().layout_job(job);
+    ui.painter().galley(p-vec2(0.,galley.size().y*0.5),galley,color);
 }
 pub fn glyph(ui:&Ui,p:Pos2,s:&str,sz:f32,c:Color32){
     ui.painter().text(p,Align2::CENTER_CENTER,s,FontId::proportional(sz),c);
@@ -55,10 +67,10 @@ pub fn title(path:&Path)->String{
     }
 }
 pub fn place(ui:&mut Ui,name:&str,icon:&str,active:bool,folder:Option<(&PathBuf,&Preferences,&mut Thumbs,&mut Icons)>)->bool{
-    let (r,res)=ui.allocate_exact_size(vec2(ui.available_width(),31.),Sense::click());
-    if active||res.hovered(){ui.painter().rect_filled(r,4,if active{EDGE}else{TILE});}
+    let (r,res)=ui.allocate_exact_size(vec2(ui.available_width(),33.),Sense::click());
+    if active||res.hovered(){ui.painter().rect_filled(r,4,if active{Color32::from_gray(55)}else{TILE});}
     if active{ui.painter().rect_filled(Rect::from_center_size(r.left_center()+vec2(1.,0.),vec2(3.,16.)),2,ACCENT);}
-    if let Some((path,prefs,thumbs,icons))=folder{
+    if let Some((path,prefs,thumbs,icons))=folder.filter(|(path,prefs,_,_)|icon.is_empty()||prefs.custom.contains_key(*path)){
         thumbs.item(ui,prefs,icons,path,"Folder",r.left_center()+vec2(20.,0.),20.);
     }else{glyph(ui,r.left_center()+vec2(20.,0.),icon,15.,ACCENT);}
     text(ui,r.left_center()+vec2(38.,0.),name,14.,INK,r.width()-41.);

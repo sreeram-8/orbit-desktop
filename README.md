@@ -1,4 +1,4 @@
-# Orbit Desktop · 0.3.6
+# Orbit Desktop · 0.3.7
 
 Orbit Files is an independent Rust file manager based on the 0.3.0 code. It uses Windows shell icons and an Explorer-style dark layout. It does not build, bundle or launch RustyFiles. Earlier 0.4.0 builds used RustyFiles and remain separate in Git history.
 
@@ -21,7 +21,7 @@ Use View → Photos or Grid for image thumbnails. Loading is limited to two jobs
 
 The sidebar includes Explorer Quick access alongside Orbit pins. Settings → General refreshes the list. Orbit reads the shell's filesystem folders and filters English “Pin to Quick access” commands. Localized systems can show frequent folders too. Orbit pins stay independent. Cloud and Linux lists registered OneDrive accounts and WSL distributions. Network lists mapped drives and accepts UNC share paths.
 
-Recycle Bin supports filtering and restoring one item at a time. Refresh after resolving Windows conflict prompts. Windows PowerShell and Shell automation are used for location discovery, recycling history, restore and ZIP creation. No execution policy changes are needed. System restrictions on scripting can limit these features.
+Recycle Bin supports search, column sorting and restoring a selection. Use Ctrl or Shift to select multiple items and confirm Restore. Refresh after resolving Windows conflict prompts. Windows PowerShell and Shell automation are used for location discovery, recycling history, restore and ZIP creation. No execution policy changes are needed. System restrictions on scripting can limit these features.
 
 Use Tags on the right-click menu to assign a colour to the selection. Tags reference local paths. Moving items can leave stale tags. Use Alt+Enter for Properties. Security and Sharing open the Windows property sheet for advanced edits. Show more options uses the Windows context menu for the first selected item. Share and Open with depend on available shell handlers.
 

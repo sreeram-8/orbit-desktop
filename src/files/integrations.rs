@@ -36,26 +36,30 @@ ConvertTo-Json -Compress -InputObject @{pins=$pins;linux=$linux;cloud=$cloud;net
 }
 
 #[derive(Deserialize)]
-pub struct Deleted{pub name:String,pub origin:String,pub date:String,pub size:String,pub id:PathBuf}
-pub fn recycle(restore:Option<PathBuf>)->Result<Vec<Deleted>,String>{
+pub struct Deleted{pub folder:bool,pub timestamp:i64,pub bytes:u64,pub name:String,pub origin:String,pub date:String,pub size:String,pub id:PathBuf}
+pub fn recycle(restore:Vec<PathBuf>)->Result<Vec<Deleted>,String>{
     let data=shell(r#"
 $b=(New-Object -ComObject Shell.Application).Namespace(10)
 if(!$b){throw 'Recycle Bin unavailable'}
 if($p.Count){
- $item=$b.Items() | Where-Object {$_.Path -eq $p[0]} | Select-Object -First 1
- if(!$item){throw 'Item no longer available'}
- $item.InvokeVerb('undelete')
+ $targets=@($b.Items() | Where-Object {$p -contains $_.Path})
+ if($targets.Count -ne $p.Count){throw 'Item no longer available. Refresh and try again.'}
+ foreach($item in $targets){$item.InvokeVerb('undelete')}
  for($k=0;$k -lt 12;$k++){
   Start-Sleep -Milliseconds 250
-  if(!($b.Items() | Where-Object {$_.Path -eq $p[0]})){break}
+  if(!($b.Items() | Where-Object {$p -contains $_.Path})){break}
  }
  if($k -eq 12){throw 'Restore not confirmed. Check Windows prompts, then refresh.'}
 }
 $rows=@(foreach($i in $b.Items()){
- @{name=[string]$i.Name;origin=[string]$b.GetDetailsOf($i,1);date=[string]$b.GetDetailsOf($i,2);size=[string]$b.GetDetailsOf($i,3);id=[string]$i.Path}
+ $stamp=0
+ try{$stamp=([datetime]$i.ExtendedProperty('System.Recycle.DateDeleted')).Ticks}catch{}
+ $length=0
+ try{$length=[uint64]$i.ExtendedProperty('System.Size')}catch{}
+ @{folder=[bool]$i.IsFolder;timestamp=$stamp;bytes=$length;name=[string]$i.Name;origin=[string]$b.GetDetailsOf($i,1);date=[string]$b.GetDetailsOf($i,2);size=[string]$b.GetDetailsOf($i,3);id=[string]$i.Path}
 })
 ConvertTo-Json -Compress -InputObject $rows
-"#,&restore.into_iter().collect::<Vec<_>>())?;
+"#,&restore)?;
     serde_json::from_str(&data).map_err(|e|e.to_string())
 }
 pub fn compress(mut paths:Vec<PathBuf>,out:PathBuf)->Result<(),String>{

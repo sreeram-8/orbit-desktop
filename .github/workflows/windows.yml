@@ -28,6 +28,12 @@ jobs:
           $link.IconLocation = "$env:WINDIR\explorer.exe,0"
           $link.Save()
           cargo test --release --target x86_64-pc-windows-msvc -- --nocapture
+      - name: Upload synthetic Files previews
+        uses: actions/upload-artifact@v6
+        with:
+          name: Orbit-UI-Previews
+          path: previews/*.png
+          if-no-files-found: error
       - name: Add Orbit to the Windows bundle
         run: |
           New-Item -ItemType Directory bundle | Out-Null
