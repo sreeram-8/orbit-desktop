@@ -248,7 +248,7 @@ fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons,prefs:&Preferences,thumbs:&mut Th
             if res.double_clicked()||(prefs.single&&res.clicked()&&!ui.input(|i|i.modifiers.any())){t.selected.clear();t.selected.insert(idx);action=Some(Action::Open);}
             if res.middle_clicked()&&e.folder{t.selected.clear();t.selected.insert(idx);action=Some(Action::Tab);}
             let sel=t.selected.contains(&idx);
-            if sel||res.hovered(){ui.painter().rect_filled(r,6,if sel{SELECT}else{TILE});}
+            if sel||res.hovered(){ui.painter().rect_filled(r,6,if sel{ui.visuals().selection.bg_fill}else{TILE});}
             let label_name=if prefs.extensions||e.folder{&e.name[..]}else{
                 e.path.file_stem().and_then(|s|s.to_str()).unwrap_or(&e.name)
             };
@@ -434,6 +434,7 @@ impl Files {
     }
     fn toolbar(&mut self,ui:&mut Ui){
         let tab=&self.tabs[self.active];
+        let narrow=ui.available_width()<885.;
         let mut dual=self.other.is_some();
         let mut sort=None;let mut filter=None;
 
@@ -461,6 +462,7 @@ impl Files {
                 ("\u{e72d}","Share",Action::Verb("ModernSharing"),n==1),
                 ("\u{e74d}","Move to Recycle Bin  Del",Action::Recycle,n>0&&ready),
                 ("\u{e90f}","Properties   Alt+Enter",Action::Props,ready&&n<=1)]{
+                if narrow&&matches!(action,Action::Verb(_)|Action::Rename){continue;}
                 if tool(ui,icon,hint,false,enabled){cmd=Some(action);}
             }
             ui.separator();
@@ -475,14 +477,14 @@ impl Files {
                     if ui.button(name).clicked(){filter=Some(q);ui.close_menu();}
                 }
             });
-            ui.menu_button("\u{e8cb}   Sort   \u{e70d}",|ui|{
+            ui.menu_button(if narrow{"Sort"}else{"\u{e8cb}   Sort   \u{e70d}"},|ui|{
                 for (i,name) in ["Name","Date modified","Type","Size"].iter().enumerate(){
                     if ui.selectable_label(tab.sort==i,*name).clicked(){sort=Some(i);ui.close_menu();}
                 }
                 ui.separator();
                 if ui.button("Reverse order").clicked(){sort=Some(tab.sort);ui.close_menu();}
             });
-            ui.menu_button("\u{e8a9}   View   \u{e70d}",|ui|{
+            ui.menu_button(if narrow{"View"}else{"\u{e8a9}   View   \u{e70d}"},|ui|{
                 use Mode::{Details,List,Cards,Grid,Photos,Columns};
                 let p=&mut self.prefs;
                 ui.set_min_width(325.);
@@ -513,7 +515,7 @@ impl Files {
                 let can_compare=ready&&!tab.deep&&!target.home()&&!target.deep
                     &&target.scan.is_none()&&target.error.is_empty()&&tab.error.is_empty();
                 if ui.add_enabled(can_compare,Button::new("\u{e8ab}")).on_hover_text("Select names missing from the other folder").clicked(){compare=true;}
-                if ui.add_enabled(n>0&&ready&&!target.home()&&!target.deep,Button::new("Copy across")).on_hover_text("Copy selection to the other pane").clicked(){cmd=Some(Action::Other);}
+                if !narrow&&ui.add_enabled(n>0&&ready&&!target.home()&&!target.deep,Button::new("Copy across")).on_hover_text("Copy selection to the other pane").clicked(){cmd=Some(Action::Other);}
             }
             if self.work.is_some(){ui.spinner();}
             else if !self.clip.is_empty()&&ui.available_width()>330.{ui.weak(format!("{} to {}",self.clip.len(),if self.cut{"move"}else{"copy"}));}
@@ -673,6 +675,7 @@ impl Files {
 impl eframe::App for Files {
     fn clear_color(&self,_:&Visuals)->[f32;4]{[0.;4]}
     fn update(&mut self,ctx:&Context,frame:&mut eframe::Frame){
+        workspace::resize_edges(ctx);
         if self.glass_applied!=Some(self.prefs.glass){
             self.glass_ok=settings::backdrop(frame,self.prefs.glass);
             self.glass_applied=Some(self.prefs.glass);

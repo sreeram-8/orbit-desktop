@@ -145,3 +145,21 @@ mod tests{
         assert!(!remote(&s.shelf[0]));
     }
 }
+// Borderless windows need explicit resize handles around the client area.
+pub fn resize_edges(ctx:&Context){
+    use egui::viewport::ResizeDirection::*;
+    if ctx.input(|i|i.viewport().maximized.unwrap_or(false)){return;}
+    let Some(pos)=ctx.pointer_hover_pos() else{return;};
+    let rect=ctx.screen_rect();
+    let x=if pos.x<5.{-1}else if pos.x>rect.right()-5.{1}else{0};
+    let y=if pos.y<5.{-1}else if pos.y>rect.bottom()-5.{1}else{0};
+    let (dir,cursor)=match (x,y){
+        (-1,-1)=>(NorthWest,CursorIcon::ResizeNwSe),(1,1)=>(SouthEast,CursorIcon::ResizeNwSe),
+        (1,-1)=>(NorthEast,CursorIcon::ResizeNeSw),(-1,1)=>(SouthWest,CursorIcon::ResizeNeSw),
+        (-1,0)=>(West,CursorIcon::ResizeHorizontal),(1,0)=>(East,CursorIcon::ResizeHorizontal),
+        (0,-1)=>(North,CursorIcon::ResizeVertical),(0,1)=>(South,CursorIcon::ResizeVertical),
+        _=>return,
+    };
+    ctx.set_cursor_icon(cursor);
+    if ctx.input(|i|i.pointer.primary_pressed()){ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));}
+}

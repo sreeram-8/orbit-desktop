@@ -32,7 +32,7 @@ impl Preferences{
     }
     pub fn load()->Self{
         let mut prefs:Self=Self::path().and_then(|p|fs::read(p).ok()).and_then(|s|serde_json::from_slice(&s).ok()).unwrap_or_default();
-        if prefs.shelf_version==0{prefs.shelf=true;prefs.shelf_version=1;let _=prefs.save();}
+        if prefs.shelf_version==0{prefs.shelf=true;prefs.shelf_version=1;}
         prefs
     }
     pub fn save(&self)->Result<(),String>{
@@ -66,7 +66,7 @@ impl Preferences{
         }
         1=>{
         ui.label("Accent colour");
-        ui.horizontal(|ui|{
+        ui.horizontal_wrapped(|ui|{
             for (i,(name,c)) in extras::TAGS.iter().enumerate(){
                 if ui.selectable_label(self.accent==i,RichText::new("●").color(*c).size(24.)).on_hover_text(*name).clicked(){self.accent=i;}
             }

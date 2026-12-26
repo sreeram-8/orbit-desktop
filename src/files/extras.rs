@@ -24,10 +24,11 @@ impl Extras{
     }
     pub fn page_ui(&mut self,ui:&mut Ui,prefs:&mut Preferences,tab:&mut Tab){
         let page=self.page.unwrap();
+        let filter_width=(ui.available_width()-240.).clamp(65.,240.);
         ui.horizontal(|ui|{
             if ui.button("←  Back").clicked(){self.page=None;}
             ui.heading(match page{7=>"Recycle Bin",8=>"Network",i=>TAGS[i].0});
-            if page!=8{ui.add(TextEdit::singleline(&mut self.filter).hint_text("Filter items"));}
+            if page!=8{ui.add(TextEdit::singleline(&mut self.filter).desired_width(filter_width).hint_text("Filter items"));}
         });
         ui.separator();
         let q=self.filter.to_lowercase();
@@ -252,5 +253,34 @@ impl Properties{
             });
         });
         (close||dialog.should_close(),changed)
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn recycle_layout_handles_long_paths_and_settings_pages(){
+        let mut state=Extras::default();
+        state.page=Some(7);
+        for i in 0..32{
+            state.deleted.push(Deleted{name:format!("sample-{i}.txt"),origin:"long path ".repeat(60),id:PathBuf::new(),size:"32 KB".into(),date:"26 December 2026".into()});
+        }
+        let ctx=Context::default();
+        let mut prefs=Preferences::default();
+        let mut tab=Tab::default();
+        for width in [415.,1120.]{
+            let input=RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,vec2(width,540.))),..Default::default()};
+            let _=ctx.run(input,|ctx|{
+                CentralPanel::default().show(ctx,|ui|{
+                    state.page_ui(ui,&mut prefs,&mut tab);
+                    assert!(ui.min_rect().width()<=width+1.);
+                });
+            });
+        }
+        for i in 0..9{
+            let _=ctx.run(RawInput::default(),|ctx|{
+                CentralPanel::default().show(ctx,|ui|{prefs.panel(ui,true,&mut false,i);});
+            });
+        }
     }
 }
