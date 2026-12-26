@@ -667,7 +667,7 @@ impl eframe::App for Files {
                             }
                             let center=r.left_center()+vec2(18.,0.);
                             if t.home(){glyph(ui,center,"\u{e80f}",15.,ACCENT);}
-                            else{shell(ui,&mut self.icons,"Folder",None,center,18.);}
+                            else{self.thumbs.item(ui,&self.prefs,&mut self.icons,&t.path,"Folder",center,18.);}
 
                             text(ui,r.left_center()+vec2(34.,0.),&title(&t.path),14.,INK,137.);
                             let x=r.right_center()-vec2(15.,0.);
@@ -728,7 +728,7 @@ impl eframe::App for Files {
                 }
             });
             ui.separator();
-            if place(ui,"Recycle Bin","\u{e74d}",false){
+            if place(ui,"Recycle Bin","\u{e74d}",false,None){
                 if let Err(e)=win::open(std::ffi::OsStr::new("shell:RecycleBinFolder")){self.message=e;}
             }
         });

@@ -224,7 +224,7 @@ mod tests{
         for _ in 1..30{std::hint::black_box(&cached);}
         let updated=start.elapsed();
         assert_eq!(cached,old);
-        
+        assert!(!cached.is_empty());
         let report=format!("Orbit filter benchmark: 100000 synthetic entries, 30 redraws, {} matches. Old {:.3} ms, cached {:.3} ms. Excludes disk, startup, folded-name preparation and rendering.",cached.len(),baseline.as_secs_f64()*1000.,updated.as_secs_f64()*1000.);
         println!("{report}");
         if let Ok(path)=env::var("GITHUB_STEP_SUMMARY"){

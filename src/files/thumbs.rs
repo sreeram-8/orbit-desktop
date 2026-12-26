@@ -3,6 +3,9 @@ use std::collections::{HashMap,VecDeque};
 
 #[derive(Default)]
 pub struct Thumbs {
+    shell_jobs:Vec<(PathBuf,Option<Job<TextureHandle>>)>,
+    native:HashMap<PathBuf,Option<TextureHandle>>,
+    native_order:VecDeque<PathBuf>,
     ready:HashMap<PathBuf,Option<TextureHandle>>,
     order:VecDeque<PathBuf>,
     inflight:Vec<(PathBuf,Option<Job<ColorImage>>)>,
@@ -24,6 +27,17 @@ fn decode(path:PathBuf)->Result<ColorImage,String>{
 
 impl Thumbs {
     pub fn update(&mut self,ctx:&Context){
+        for i in (0..self.shell_jobs.len()).rev(){
+            if let Some(done)=poll(&mut self.shell_jobs[i].1){
+                let (path,_)=self.shell_jobs.swap_remove(i);
+                if self.native_order.len()>=512{
+                    if let Some(key)=self.native_order.pop_front(){self.native.remove(&key);}
+                }
+                self.native_order.push_back(path.clone());
+                self.native.insert(path,done.ok());
+            }
+        }
+        if !self.shell_jobs.is_empty(){ctx.request_repaint_after(Duration::from_millis(35));}
         for i in (0..self.inflight.len()).rev(){
             if let Some(done)=poll(&mut self.inflight[i].1){
                 let (path,_)=self.inflight.swap_remove(i);
@@ -60,7 +74,21 @@ impl Thumbs {
             }
         }
         if matches!(kind,"Folder"|"LNK"|"EXE"|"ICO"){
-            shell(ui,icons,&format!("path:{}",file.display()),Some(file),at,size);
-        }else{shell(ui,icons,kind,None,at,size);}
+            if let Some(value)=self.native.get(file){
+                if let Some(tex)=value{
+                    ui.painter().image(tex.id(),Rect::from_center_size(at,Vec2::splat(size)),
+                        Rect::from_min_max(Pos2::ZERO,pos2(1.,1.)),Color32::WHITE);
+                    return;
+                }
+            }else if self.shell_jobs.len()<4&&!self.shell_jobs.iter().any(|(p,_)|p==file){
+                let ctx=ui.ctx().clone();
+                let path=file.clone();
+                self.shell_jobs.push((file.clone(),Some(worker(move||
+                    crate::icon::load(&ctx,&path).ok_or_else(||"No Windows icon".into())
+                ))));
+                ui.ctx().request_repaint_after(Duration::from_millis(35));
+            }
+        }
+        shell(ui,icons,kind,None,at,size);
     }
 }
