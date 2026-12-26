@@ -17,9 +17,11 @@ fn files_preview(){
     ctx.style_mut(|s|s.visuals.hyperlink_color=ACCENT);
     let mut atlas=HashMap::<TextureId,ColorImage>::new();
     fs::create_dir_all("previews").unwrap();
-    for name in ["bin","home","settings","properties","folder"]{
+    for name in ["bin","home","settings","appearance","layouts","properties","folder"]{
         if name=="home"{app.extra.page=None;}
         if name=="settings"{app.settings=true;}
+        if name=="appearance"{app.extra.options=1;}
+        if name=="layouts"{app.extra.options=3;}
         if name=="properties"{
             app.settings=false;
             let dir=std::env::current_dir().unwrap().join("previews");

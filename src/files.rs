@@ -230,6 +230,7 @@ fn list(ui:&mut Ui,t:&mut Tab,icons:&mut Icons,prefs:&Preferences,thumbs:&mut Th
         Details=>(width.max(1.),24.+step*5.+if t.deep{18.}else{0.}),
     };
     let cols=((width/min_width) as usize).max(1);
+    let row_h=if prefs.compact&&matches!(mode,Details|List|Columns){row_h-4.}else{row_h};
     let cell_width=width/cols as f32;
     let mut area=ScrollArea::vertical().id_salt((&t.path,t.generation,mode,prefs.size)).max_height(h).auto_shrink([false,false]);
     if let Some(index)=t.reveal.take(){
@@ -492,7 +493,7 @@ impl Files {
                     if ui.button(label).clicked(){cmd=Some(a);ui.close_menu();}
                 }
             });
-            if self.other.is_none(){ui.add_space((ui.available_width()-420.).max(0.));}
+            if self.other.is_none(){ui.add_space((ui.available_width()-410.).max(0.));}
             ui.menu_button("\u{e71c}",|ui|{
                 for (name,q) in [("All items",""),("Folders","kind:folder"),("Files","kind:file"),("Images","ext:jpg,png,jpeg,bmp,webp,gif"),("Documents","ext:pdf,docx,doc,txt,md"),("Archives","ext:zip,rar,7z")]{
                     if ui.button(name).clicked(){filter=Some(q);ui.close_menu();}
@@ -705,7 +706,9 @@ impl eframe::App for Files {
         if self.space.caption!=caption{ctx.send_viewport_cmd(ViewportCommand::Title(caption.clone()));self.space.caption=caption;}
         self.extra.poll(ctx,&mut self.message);
         let accent=TAGS[self.prefs.accent.min(6)].1;
-        ctx.style_mut(|s|{s.visuals.selection.bg_fill=accent.gamma_multiply(0.45);s.visuals.hyperlink_color=accent;});
+        if ctx.style().visuals.hyperlink_color!=accent{
+            ctx.style_mut(|s|{s.visuals.selection.bg_fill=accent.gamma_multiply(0.38);s.visuals.hyperlink_color=accent;});
+        }
         self.thumbs.update(ctx);
         if ctx.input(|i|i.key_pressed(Key::F5)){self.icons.clear();self.thumbs=Thumbs::default();self.preview_path=None;}
         if let Some(Ok(d))=poll(&mut self.disks){self.drives=d;}
@@ -839,7 +842,10 @@ impl Files{
 
     }
     fn paint(&mut self,ctx:&Context){
-        let side=self.prefs.color(SIDEBAR,self.glass_ok);
+        let tint=TAGS[self.prefs.accent.min(6)].1;
+        let gray=self.prefs.dark.saturating_add(7);
+        let mix=|x:u8|if self.prefs.tinted{((gray as u16*95+x as u16*5)/100) as u8}else{gray};
+        let side=self.prefs.color(Color32::from_rgb(mix(tint.r()),mix(tint.g()),mix(tint.b())),self.glass_ok);
         let surface=self.prefs.color(Color32::from_gray(self.prefs.dark),self.glass_ok);
         TopBottomPanel::top("navigation").frame(egui::Frame::new().fill(side).inner_margin(7)).show(ctx,|ui|{
             ui.horizontal(|ui|{
@@ -938,9 +944,9 @@ impl Files{
                 ui.set_width(w);
                 ui.add_space(8.);
                 let pages=["General","Appearance","Tabs","Files","Context menu","Keyboard and mouse","Search","Personalized icons","About"];
-                let terms=["preview shelf tree explorer quick access windows locations","glass transparency opacity accent background brightness colour","startup restore split session","extensions hidden thumbnails adaptive layout size","compression conversion zip","click keyboard shortcuts properties","subfolders delay filter","custom icons reset","version github"];
-                let q=self.extra.search.to_lowercase();
-                let hits:Vec<_>=(0..pages.len()).filter(|&i|format!("{} {}",pages[i],terms[i]).to_lowercase().contains(&q)).collect();
+                let terms=["preview shelf tree explorer quick access windows locations","glass transparency opacity accent background brightness colour color tint compact density theme graphite slate midnight sidebar","startup restore split session","extensions hidden thumbnails adaptive layout size details list cards grid photos columns","compression conversion zip","click keyboard shortcuts properties","subfolders delay filter","custom icons reset","version github"];
+                let q=self.extra.search.trim().to_lowercase();
+                let hits:Vec<_>=(0..pages.len()).filter(|&i|{let keywords=format!("{} {}",pages[i],terms[i]).to_lowercase();q.split_whitespace().all(|word|keywords.contains(word))}).collect();
                 if !hits.contains(&self.extra.options){if let Some(i)=hits.first(){self.extra.options=*i;}}
                 ui.horizontal(|ui|{
                     ui.add_space(7.);ui.label(RichText::new("Settings").size(21.).strong());
@@ -961,8 +967,10 @@ impl Files{
                     }
                 });
                 let mut content=ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(r.min+vec2(204.,0.),r.max)).layout(Layout::top_down(Align::Min)));
-                if hits.is_empty(){content.label("No matching settings");return;}
-                content.label(RichText::new(pages[self.extra.options]).size(20.).strong());content.add_space(12.);
+                if hits.is_empty(){content.heading("No settings found");if content.button("Clear search").clicked(){self.extra.search.clear();}return;}
+                content.label(RichText::new(pages[self.extra.options]).size(20.).strong());
+                content.weak(["Choose what you see when browsing.","Changes appear immediately in this window.","Choose how Files starts.","Choose a layout and control which items appear.","Choose actions for the right-click menu.","Set how items open and review shortcuts.","Adjust recursive search as you type.","Manage icons for individual items and file types.","Application information"][self.extra.options]);
+                content.add_space(10.);
                 ScrollArea::vertical().auto_shrink([false,false]).id_salt(("options",self.extra.options)).show(&mut content,|ui|{
                     egui::Frame::new().fill(SIDEBAR).corner_radius(10).inner_margin(6).show(ui,|ui|{
                         ui.set_width((w-256.).max(182.));

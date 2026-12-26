@@ -69,10 +69,10 @@ pub fn title(path:&Path)->String{
 pub fn place(ui:&mut Ui,name:&str,icon:&str,active:bool,folder:Option<(&PathBuf,&Preferences,&mut Thumbs,&mut Icons)>)->bool{
     let (r,res)=ui.allocate_exact_size(vec2(ui.available_width(),33.),Sense::click());
     if active||res.hovered(){ui.painter().rect_filled(r,4,if active{Color32::from_gray(55)}else{TILE});}
-    if active{ui.painter().rect_filled(Rect::from_center_size(r.left_center()+vec2(1.,0.),vec2(3.,16.)),2,ACCENT);}
+    if active{ui.painter().rect_filled(Rect::from_center_size(r.left_center()+vec2(1.,0.),vec2(3.,16.)),2,ui.visuals().hyperlink_color);}
     if let Some((path,prefs,thumbs,icons))=folder.filter(|(path,prefs,_,_)|icon.is_empty()||prefs.custom.contains_key(*path)){
         thumbs.item(ui,prefs,icons,path,"Folder",r.left_center()+vec2(20.,0.),20.);
-    }else{glyph(ui,r.left_center()+vec2(20.,0.),icon,15.,ACCENT);}
+    }else{glyph(ui,r.left_center()+vec2(20.,0.),icon,15.,ui.visuals().hyperlink_color);}
     text(ui,r.left_center()+vec2(38.,0.),name,14.,INK,r.width()-41.);
     res.clicked()
 }
@@ -91,7 +91,7 @@ pub fn meter(ui:&Ui,r:Rect,d:&Drive){
     if d.total==0{return;}
     let pct=1.-d.free as f32/d.total as f32;
     ui.painter().rect_filled(r,3,EDGE);
-    ui.painter().rect_filled(Rect::from_min_size(r.min,vec2(r.width()*pct,r.height())),3,if pct>0.9{RED}else{ACCENT});
+    ui.painter().rect_filled(Rect::from_min_size(r.min,vec2(r.width()*pct,r.height())),3,if pct>0.9{RED}else{ui.visuals().hyperlink_color});
 }
 pub type Icons=std::collections::HashMap<String,Option<TextureHandle>>;
 
